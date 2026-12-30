@@ -40,8 +40,15 @@ async function client(): Promise<SupabaseClient> {
   return supabase;
 }
 
+function returningFromAuthRedirect() {
+  return new URLSearchParams(window.location.search).has("code");
+}
+
 async function storedSession(): Promise<Session | null> {
-  if (!supabaseConfigured || !hasStoredSession()) return null;
+  if (!supabaseConfigured) return null;
+  // A magic-link return has ?code= and no session yet. Initialising the client
+  // is what exchanges that code; skipping it leaves the user signed out.
+  if (!hasStoredSession() && !returningFromAuthRedirect()) return null;
   const supabase = await client();
   const { data } = await supabase.auth.getSession();
   return data.session;
