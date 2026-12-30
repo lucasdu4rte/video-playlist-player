@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   FolderOpen,
   Plus,
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
   ContextMenuContent,
+  ContextMenuCheckboxItem,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
@@ -24,6 +25,12 @@ import {
 } from "@/components/ui/dialog";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { pathExists, revealInFinder } from "@/lib/platform";
+import {
+  onWebLibraries,
+  setOnWeb,
+  sharingAccount,
+  subscribeSharing,
+} from "@/lib/sharing";
 import {
   Watched,
   Notes,
@@ -82,6 +89,7 @@ type Props = {
   onOpenPath: (path: string) => void;
   onResume: (rootPath: string, videoPath: string) => void;
   onChanged: () => void;
+  signedIn: boolean;
 };
 
 export function Home({
@@ -90,8 +98,17 @@ export function Home({
   onOpenPath,
   onResume,
   onChanged,
+  signedIn,
 }: Props) {
   const [dialog, setDialog] = useState<DialogState>(null);
+  const account = useSyncExternalStore(subscribeSharing, sharingAccount);
+  const shared = useSyncExternalStore(subscribeSharing, onWebLibraries);
+
+  const toggleWeb = (folder: RecentFolder, value: boolean) => {
+    setOnWeb(Recents.libraryIdFor(folder.path), value).catch((e) =>
+      console.error("toggle web access failed", e)
+    );
+  };
 
   const folders = Recents.folders;
   const last = Playback.last;
@@ -126,18 +143,18 @@ export function Home({
 
   return (
     <div className="relative min-h-0 flex-1 overflow-auto">
-      <div className="mx-auto max-w-[1180px] px-11 pb-20 pt-14">
-        <section className="flex items-end justify-between gap-8 pb-14">
-          <div>
+      <div className="mx-auto max-w-[1180px] px-4 pb-16 pt-8 sm:px-11 sm:pb-20 sm:pt-14">
+        <section className="flex flex-col gap-6 pb-10 sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:pb-14">
+          <div className="min-w-0">
             <p className="eyebrow mb-3">Your local library</p>
-            <h1 className="text-5xl font-semibold tracking-[-0.04em]">
+            <h1 className="text-3xl font-semibold tracking-[-0.04em] sm:text-5xl">
               Pick up where you left off.
             </h1>
             <p className="mt-4 text-[17px] text-muted-foreground">
               Open a folder and keep your whole viewing history in one place.
             </p>
           </div>
-          <Button size="lg" className="shrink-0" onClick={onOpenFolder}>
+          <Button size="lg" className="shrink-0 self-start sm:self-auto" onClick={onOpenFolder}>
             <Plus className="size-[18px]" />
             Open folder
           </Button>
@@ -158,14 +175,17 @@ export function Home({
           }
         />
 
-        <div className="grid grid-cols-2 gap-4">
+        <div className="grid gap-4 sm:grid-cols-2">
           {folders.map((folder) => (
             <RecentCard
               key={folder.id}
               folder={folder}
+              canShare={account !== null}
+              onWeb={shared.has(Recents.libraryIdFor(folder.path))}
               onOpen={() => void openFolder(folder)}
               onReveal={() => void revealInFinder(folder.path)}
               onRemove={() => requestRemove(folder)}
+              onToggleWeb={(value) => toggleWeb(folder, value)}
             />
           ))}
 
@@ -232,7 +252,7 @@ export function Home({
               <DialogHeader>
                 <DialogTitle>Remove from recents?</DialogTitle>
                 <DialogDescription>
-                  {removalMessage(dialog.candidate)}
+                  {removalMessage(dialog.candidate, signedIn)}
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>
@@ -268,7 +288,7 @@ function SectionHeading({
   return (
     <div
       className={cn(
-        "mb-5 flex items-end justify-between border-t pt-7",
+        "mb-5 flex flex-col gap-3 border-t pt-7 sm:flex-row sm:items-end sm:justify-between",
         className
       )}
     >
@@ -281,7 +301,7 @@ function SectionHeading({
   );
 }
 
-function removalMessage(c: RemoveCandidate) {
+function removalMessage(c: RemoveCandidate, signedIn: boolean) {
   const parts: string[] = [];
   if (c.watchedCount > 0)
     parts.push(
@@ -289,21 +309,28 @@ function removalMessage(c: RemoveCandidate) {
     );
   if (c.notesCount > 0)
     parts.push(`${c.notesCount} ${c.notesCount === 1 ? "note" : "notes"}`);
+  const where = signedIn ? " on all your devices" : "";
   return `Removing “${c.folder.name}” will also delete ${parts.join(
     " and "
-  )} saved for videos in this folder. This can’t be undone.`;
+  )} saved for videos in this folder${where}. This can’t be undone.`;
 }
 
 function RecentCard({
   folder,
+  canShare,
+  onWeb,
   onOpen,
   onReveal,
   onRemove,
+  onToggleWeb,
 }: {
   folder: RecentFolder;
+  canShare: boolean;
+  onWeb: boolean;
   onOpen: () => void;
   onReveal: () => void;
   onRemove: () => void;
+  onToggleWeb: (value: boolean) => void;
 }) {
   const [available, setAvailable] = useState(true);
 
@@ -360,6 +387,15 @@ function RecentCard({
         <ContextMenuItem disabled={!available} onClick={onReveal}>
           Reveal in file manager
         </ContextMenuItem>
+        {canShare && (
+          <ContextMenuCheckboxItem
+            checked={onWeb}
+            disabled={!available && !onWeb}
+            onCheckedChange={onToggleWeb}
+          >
+            Available on web
+          </ContextMenuCheckboxItem>
+        )}
         <ContextMenuSeparator />
         <ContextMenuItem variant="destructive" onClick={onRemove}>
           Remove from recents
@@ -384,9 +420,9 @@ function ContinueCard({
   return (
     <button
       onClick={onResume}
-      className="flex w-full items-center gap-4 rounded-xl border bg-card p-3 text-left transition-colors hover:border-primary/50"
+      className="flex w-full flex-col items-stretch gap-4 rounded-xl border bg-card p-3 text-left transition-colors hover:border-primary/50 sm:flex-row sm:items-center"
     >
-      <span className="grid h-[82px] w-[150px] shrink-0 place-items-center rounded-md bg-primary-soft text-primary">
+      <span className="grid h-[120px] w-full shrink-0 place-items-center rounded-md bg-primary-soft text-primary sm:h-[82px] sm:w-[150px]">
         <Play className="size-6" fill="currentColor" />
       </span>
       <span className="flex min-w-0 flex-1 flex-col gap-1.5">
@@ -406,7 +442,7 @@ function ContinueCard({
           />
         </span>
       </span>
-      <Play className="mx-3 size-5 shrink-0 text-primary" />
+      <Play className="mx-3 hidden size-5 shrink-0 text-primary sm:block" />
     </button>
   );
 }

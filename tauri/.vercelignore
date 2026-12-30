@@ -1,0 +1,4 @@
+src-tauri
+dist
+dist-web
+.env*

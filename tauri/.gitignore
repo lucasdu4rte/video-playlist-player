@@ -3,3 +3,8 @@ dist/
 *.tsbuildinfo
 src-tauri/target/
 src-tauri/gen/
+.env.local
+dist-web/
+.env.web
+.env.web.local
+.vercel/

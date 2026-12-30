@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { StickyNote } from "lucide-react";
+import { StickyNote, X } from "lucide-react";
 import { Notes } from "@/lib/store";
 import type { FileNode } from "@/lib/platform";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
@@ -7,9 +7,11 @@ import { MiddleTruncate } from "@/components/MiddleTruncate";
 export function NotesPanel({
   video,
   onNotesChange,
+  onClose,
 }: {
   video: FileNode | null;
   onNotesChange: () => void;
+  onClose?: () => void;
 }) {
   const [text, setText] = useState("");
 
@@ -18,15 +20,25 @@ export function NotesPanel({
   }, [video?.path]);
 
   return (
-    <aside className="flex h-full w-full flex-col border-l bg-background">
+    <aside className="relative flex h-full w-full flex-col border-l bg-background">
       {video ? (
         <>
           <div className="flex items-center gap-1.5 border-b px-3 py-3 text-muted-foreground">
             <StickyNote className="size-4 shrink-0" />
             <MiddleTruncate
               text={video.name}
-              className="font-semibold text-foreground"
+              className="min-w-0 flex-1 font-semibold text-foreground"
             />
+            {onClose && (
+              <button
+                type="button"
+                onClick={onClose}
+                aria-label="Close notes"
+                className="ml-auto shrink-0 text-muted-foreground hover:text-foreground"
+              >
+                <X className="size-4" />
+              </button>
+            )}
           </div>
           <textarea
             className="flex-1 resize-none select-text bg-transparent p-3 text-sm leading-relaxed outline-none"
@@ -44,6 +56,16 @@ export function NotesPanel({
         </>
       ) : (
         <div className="flex h-full flex-col items-center justify-center gap-2 px-6 text-center text-muted-foreground">
+          {onClose && (
+            <button
+              type="button"
+              onClick={onClose}
+              aria-label="Close notes"
+              className="absolute right-3 top-3 text-muted-foreground hover:text-foreground"
+            >
+              <X className="size-4" />
+            </button>
+          )}
           <StickyNote className="size-11 opacity-40" />
           <div className="text-base font-semibold text-foreground">
             No video selected

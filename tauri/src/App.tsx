@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  mode,
   scanFolder,
   pathExists,
   pickFolder,
@@ -7,6 +8,10 @@ import {
   setWindowTitle,
   type FileNode,
 } from "@/lib/platform";
+import { hostStatus } from "@/lib/host";
+import { webRoot } from "@/lib/libraryPath";
+import type { WebLibrary } from "@/lib/webLibrary";
+import { WebHome } from "@/components/WebHome";
 import {
   Watched,
   Notes,
@@ -34,18 +39,33 @@ import { NotesPanel } from "@/components/NotesPanel";
 import { WatchedBanner } from "@/components/WatchedBanner";
 import { Player, type PlayerHandle } from "@/components/Player";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
+import { SignInDialog } from "@/components/SignInDialog";
+import { LinkLibraryDialog } from "@/components/LinkLibraryDialog";
+import { currentAccount, onAccountChange, type Account } from "@/lib/auth";
+import { isSharing, publishTree, trackAccount } from "@/lib/sharing";
+import {
+  RemoteChanges,
+  flushNow,
+  registerOpenedLibrary,
+  startSync,
+  type LinkRequest,
+} from "@/lib/sync";
 import {
   ResizablePanelGroup,
   ResizablePanel,
   ResizableHandle,
 } from "@/components/ui/resizable";
 import type { ImperativePanelHandle } from "react-resizable-panels";
+import { useCompactLayout } from "@/lib/useCompactLayout";
 
 const SEEK_STEP = 5; // seconds per arrow press
+const HOST_POLL_MS = 60_000;
 
 export default function App() {
   const [roots, setRoots] = useState<FileNode[]>([]);
   const [rootPath, setRootPath] = useState<string | null>(null);
+  const [rootName, setRootName] = useState("Library");
+  const [hostOffline, setHostOffline] = useState(false);
   const [hasOpenedFolder, setHasOpenedFolder] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [hideWatched, setHideWatched] = useState(false);
@@ -67,6 +87,14 @@ export default function App() {
   const [showDetails, setShowDetailsState] = useState(getShowDetails());
   const [noted, setNoted] = useState<Set<string>>(new Set(Notes.paths()));
   const [, bumpRecents] = useState(0);
+  const [account, setAccount] = useState<Account | null>(null);
+  const [signingIn, setSigningIn] = useState(false);
+  const [linkRequest, setLinkRequest] = useState<LinkRequest | null>(null);
+  const [remoteRevision, setRemoteRevision] = useState(0);
+
+  const compact = useCompactLayout();
+  const compactRef = useRef(compact);
+  compactRef.current = compact;
 
   const currentTimeRef = useRef(0);
   const lastSavedRef = useRef(0);
@@ -94,10 +122,10 @@ export default function App() {
     (node: FileNode | null): string[] => {
       if (!node) return [];
       const ancestors = ancestorsOf(roots, node);
-      if (ancestors.length === 0) return rootPath ? [basename(rootPath)] : [];
+      if (ancestors.length === 0) return rootPath ? [rootName] : [];
       return [...ancestors].reverse().map(basename);
     },
-    [roots, rootPath]
+    [roots, rootPath, rootName]
   );
 
   const parentFolderName = useCallback(
@@ -110,11 +138,13 @@ export default function App() {
       if (node.type !== "video") return;
       setExpanded((prev) => new Set([...prev, ...ancestorsOf(roots, node)]));
       persistProgress();
+      void flushNow();
       currentTimeRef.current = 0;
       lastSavedRef.current = 0;
       setAutoPlayIntent(autoPlay);
       if (node.path === currentVideo?.path) setPlayNonce((n) => n + 1);
       else setCurrentVideo(node);
+      if (compactRef.current) setSidebarCollapsed(true);
       void setWindowTitle(node.name);
       if (rootPath)
         Playback.setLastPlayed({
@@ -236,8 +266,12 @@ export default function App() {
     }
   };
   const onPlayingChange = (playing: boolean) => {
-    if (playing) void acquireWake();
-    else void releaseWake();
+    if (playing) {
+      void acquireWake();
+      return;
+    }
+    void releaseWake();
+    void flushNow();
   };
 
   const changeSpeed = (value: number) => {
@@ -271,18 +305,21 @@ export default function App() {
 
   // ---- folder loading / routing
   const openFolder = useCallback(
-    async (path: string) => {
+    async (path: string, displayName?: string) => {
       persistProgress();
       void releaseWake();
-      const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+      const name = displayName ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path;
       const token = ++scanTokenRef.current;
       setIsLoading(true);
       setHasOpenedFolder(true);
       setRootPath(path);
+      setRootName(name);
       setCurrentVideo(null);
       setPendingWatched(null);
       setExpanded(new Set());
       setQuery("");
+      setSidebarCollapsed(false);
+      setShowingNotes(false);
       let tree: FileNode[] = [];
       try {
         tree = await scanFolder(path);
@@ -293,6 +330,14 @@ export default function App() {
       setRoots(tree);
       setIsLoading(false);
       Recents.record(path, name);
+      if (isSharing()) {
+        publishTree(Recents.libraryIdFor(path), tree, path).catch((e) =>
+          console.error("publish tree failed", e)
+        );
+      }
+      void registerOpenedLibrary(path, name).then((request) => {
+        if (scanTokenRef.current === token) setLinkRequest(request);
+      });
       bumpRecents((v) => v + 1);
 
       // Resuming from the home screen: select the video once the tree is in.
@@ -317,6 +362,15 @@ export default function App() {
     const path = await pickFolder();
     if (path) void openFolder(path);
   }, [openFolder]);
+
+  const openLibrary = useCallback(
+    (library: WebLibrary) => {
+      const root = webRoot(library.id);
+      Recents.link(root, library.id);
+      void openFolder(root, library.name);
+    },
+    [openFolder]
+  );
 
   const resumeLast = useCallback(
     (root: string, videoPath: string) => {
@@ -350,6 +404,7 @@ export default function App() {
     setRootPath(null);
     setHasOpenedFolder(false);
     setIsLoading(false);
+    setShowingNotes(false);
     bumpRecents((v) => v + 1);
   }, [persistProgress]);
 
@@ -360,6 +415,15 @@ export default function App() {
     setSidebarCollapsed(false);
     requestAnimationFrame(() => searchRef.current?.focus());
   }, []);
+
+  useEffect(() => {
+    if (compact) {
+      if (currentVideo) setSidebarCollapsed(true);
+      return;
+    }
+    setSidebarCollapsed(false);
+    sidebarPanelRef.current?.expand();
+  }, [compact]);
 
   // ---- global shortcuts
   const apiRef = useRef({
@@ -422,6 +486,8 @@ export default function App() {
     return () => window.removeEventListener("keydown", onKey);
   }, []);
 
+  useEffect(() => trackAccount(), []);
+
   useEffect(() => {
     const unlisten = onFolderDrop({
       onOver: () => setDropping(true),
@@ -448,6 +514,51 @@ export default function App() {
     };
   }, [persistProgress]);
 
+  const videoOpen = currentVideo !== null;
+  useEffect(() => {
+    if (mode !== "web") return;
+    let alive = true;
+    const check = () => {
+      void hostStatus().then((status) => {
+        if (alive) setHostOffline(!status.online);
+      });
+    };
+    check();
+    window.addEventListener("focus", check);
+    const timer = videoOpen ? window.setInterval(check, HOST_POLL_MS) : undefined;
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", check);
+      window.clearInterval(timer);
+    };
+  }, [videoOpen]);
+
+  useEffect(() => {
+    // Token refreshes hand back a new object for the same user; keep the old
+    // one so the sync effect below does not restart.
+    const adopt = (next: Account | null) =>
+      setAccount((prev) => (prev?.userId === next?.userId ? prev : next));
+    currentAccount()
+      .then(adopt)
+      .catch((e) => console.error("session restore failed", e));
+    return onAccountChange(adopt);
+  }, []);
+
+  useEffect(() => {
+    if (!account || mode !== "tauri") return;
+    return startSync(account);
+  }, [account]);
+
+  useEffect(() => {
+    const refresh = () => {
+      setWatchedState(new Set(Watched.watched));
+      setNoted(new Set(Notes.paths()));
+      setRemoteRevision((n) => n + 1);
+    };
+    RemoteChanges.addEventListener("change", refresh);
+    return () => RemoteChanges.removeEventListener("change", refresh);
+  }, []);
+
   // ---- derived
   const searched = useMemo(() => searchTree(roots, query), [roots, query]);
   const visibleRoots = useMemo(
@@ -462,23 +573,135 @@ export default function App() {
   const hasNext = pendingWatched ? Boolean(videoAfter(roots, pendingWatched)) : false;
   const resumeSeconds =
     currentVideo && autoPlayIntent ? Watched.getProgress(currentVideo.path) ?? 0 : 0;
-  const rootName = rootPath?.split(/[\\/]/).filter(Boolean).pop() ?? "Library";
+  const homeScreen =
+    mode === "web" ? (
+      <WebHome onOpen={openLibrary} />
+    ) : (
+      <Home
+        dropping={dropping}
+        onOpenFolder={selectFolder}
+        onOpenPath={openFolder}
+        onResume={resumeLast}
+        onChanged={() => {
+          setWatchedState(new Set(Watched.watched));
+          bumpRecents((v) => v + 1);
+        }}
+        signedIn={account !== null}
+      />
+    );
 
   return (
     <div className="flex h-full flex-col">
-      <AppHeader canGoBack={hasOpenedFolder} onHome={goHome} onShowShortcuts={() => setShowShortcuts(true)} />
+      <AppHeader
+        canGoBack={hasOpenedFolder}
+        onHome={goHome}
+        onShowShortcuts={() => setShowShortcuts(true)}
+        account={account}
+        onSignIn={() => setSigningIn(true)}
+        hostOffline={mode === "web" && hostOffline}
+      />
 
       {!hasOpenedFolder ? (
-        <Home
-          dropping={dropping}
-          onOpenFolder={selectFolder}
-          onOpenPath={openFolder}
-          onResume={resumeLast}
-          onChanged={() => {
-            setWatchedState(new Set(Watched.watched));
-            bumpRecents((v) => v + 1);
-          }}
-        />
+        homeScreen
+      ) : compact ? (
+        <div className="relative flex min-h-0 flex-1">
+          {sidebarCollapsed && currentVideo ? (
+            <PlayerArea
+              video={currentVideo}
+              folderTrail={folderTrailFor(currentVideo)}
+              watched={currentVideo ? watched.has(currentVideo.path) : false}
+              nextVideo={nextVideo}
+              autoplayNext={autoplayNext}
+              showingNotes={showingNotes}
+              hasNotes={currentVideo ? noted.has(currentVideo.path) : false}
+              showDetails={showDetails}
+              sidebarCollapsed={sidebarCollapsed}
+              onHome={goHome}
+              onExpandSidebar={() => setSidebarCollapsed(false)}
+              onNext={playNext}
+              onToggleAutoplay={() => setAutoplayNext((v) => !v)}
+              onToggleNotes={toggleNotes}
+              onToggleDetails={() => {
+                const next = !showDetails;
+                setShowDetails(next);
+                setShowDetailsState(next);
+              }}
+            >
+              {currentVideo && (
+                <>
+                  <Player
+                    ref={playerRef}
+                    key={`${currentVideo.path}#${playNonce}`}
+                    path={currentVideo.path}
+                    autoPlay={autoPlayIntent}
+                    resumeSeconds={resumeSeconds}
+                    speed={speed}
+                    onEnded={stableEnded}
+                    onProgress={stableProgress}
+                    onPlayingChange={stablePlaying}
+                    onSpeedChange={stableSpeed}
+                    onDuration={stableDuration}
+                  />
+                  {pendingWatched && (
+                    <WatchedBanner
+                      video={pendingWatched}
+                      hasNext={hasNext}
+                      onSkip={() => skipPendingToNext(pendingWatched)}
+                      onRestart={() => restartFromBeginning(pendingWatched)}
+                    />
+                  )}
+                </>
+              )}
+            </PlayerArea>
+          ) : (
+            <Sidebar
+              rootName={rootName}
+              roots={visibleRoots}
+              totalVideos={totalVideos}
+              isLoading={isLoading}
+              hideWatched={hideWatched}
+              watched={watched}
+              noted={noted}
+              expanded={expanded}
+              currentPath={currentVideo?.path ?? null}
+              query={query}
+              searchRef={searchRef}
+              onQueryChange={setQuery}
+              onToggleHideWatched={() => setHideWatched((v) => !v)}
+              onCollapse={() => setSidebarCollapsed(true)}
+              canCollapse={currentVideo !== null}
+              onToggleExpand={(path) =>
+                setExpanded((prev) => {
+                  const next = new Set(prev);
+                  next.has(path) ? next.delete(path) : next.add(path);
+                  return next;
+                })
+              }
+              onPlay={handleVideoTap}
+              onMarkWatched={markWatched}
+              onMarkUnwatched={markUnwatched}
+            />
+          )}
+
+          {showingNotes && currentVideo && (
+            <div className="absolute inset-0 z-30 flex justify-end bg-black/40">
+              <button
+                type="button"
+                aria-label="Close notes"
+                className="min-w-0 flex-1"
+                onClick={() => setShowingNotes(false)}
+              />
+              <div className="h-full w-[min(100%,22rem)] shadow-2xl">
+                <NotesPanel
+                  key={remoteRevision}
+                  video={currentVideo}
+                  onNotesChange={() => setNoted(new Set(Notes.paths()))}
+                  onClose={() => setShowingNotes(false)}
+                />
+              </div>
+            </div>
+          )}
+        </div>
       ) : (
         <div className="flex min-h-0 flex-1">
           <ResizablePanelGroup
@@ -582,6 +805,7 @@ export default function App() {
             {showingNotes && (
               <ResizablePanel id="notes" order={3} defaultSize={24} minSize={16} maxSize={40}>
                 <NotesPanel
+                  key={remoteRevision}
                   video={currentVideo}
                   onNotesChange={() => setNoted(new Set(Notes.paths()))}
                 />
@@ -596,6 +820,12 @@ export default function App() {
       )}
 
       <ShortcutsDialog open={showShortcuts} onOpenChange={setShowShortcuts} />
+      <SignInDialog open={signingIn} onOpenChange={setSigningIn} />
+      <LinkLibraryDialog
+        key={linkRequest?.path ?? "none"}
+        request={linkRequest}
+        onClose={(done) => setLinkRequest((current) => (current === done ? null : current))}
+      />
     </div>
   );
 }

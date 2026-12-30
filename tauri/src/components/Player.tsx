@@ -1,5 +1,5 @@
-import { useImperativeHandle, useRef, useState, type Ref } from "react";
-import { Play, Pause, ChevronsRight, ChevronsLeft } from "lucide-react";
+import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
+import { Play, Pause, ChevronsRight, ChevronsLeft, CloudOff, FileX } from "lucide-react";
 import {
   MediaPlayer,
   MediaProvider,
@@ -11,7 +11,9 @@ import {
 } from "@vidstack/react/player/layouts/default";
 import "@vidstack/react/player/styles/default/theme.css";
 import "@vidstack/react/player/styles/default/layouts/video.css";
-import { toMediaSrc } from "@/lib/platform";
+import { resolveMediaSrc } from "@/lib/platform";
+import { MediaUnavailableError, type MediaFailure } from "@/lib/host";
+import { Button } from "@/components/ui/button";
 
 function mimeFor(path: string) {
   const ext = path.split(".").pop()?.toLowerCase();
@@ -29,6 +31,28 @@ function mimeFor(path: string) {
       return undefined;
   }
 }
+
+type Source =
+  | { status: "resolving" }
+  | { status: "ready"; src: string }
+  | { status: "failed"; reason: MediaFailure };
+
+function failureOf(error: unknown): MediaFailure {
+  return error instanceof MediaUnavailableError ? error.reason : "offline";
+}
+
+const FAILURE_COPY = {
+  offline: {
+    icon: CloudOff,
+    title: "PC offline",
+    body: "The owner's computer isn't sharing right now. The library, notes and progress still work.",
+  },
+  missing: {
+    icon: FileX,
+    title: "This video is no longer on the owner's computer.",
+    body: "It was moved or deleted after the library was last scanned.",
+  },
+} as const;
 
 type Props = {
   path: string;
@@ -69,6 +93,24 @@ export function Player({
   const flashIdRef = useRef(0);
   const startedRef = useRef(false);
   const resumedRef = useRef(false);
+  const [source, setSource] = useState<Source>({ status: "resolving" });
+  const [attempt, setAttempt] = useState(0);
+
+  useEffect(() => {
+    let cancelled = false;
+    setSource({ status: "resolving" });
+    resolveMediaSrc(path).then(
+      (src) => {
+        if (!cancelled) setSource({ status: "ready", src });
+      },
+      (error: unknown) => {
+        if (!cancelled) setSource({ status: "failed", reason: failureOf(error) });
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [path, attempt]);
 
   const showFlash = (kind: FlashKind) =>
     setFlash({ kind, id: ++flashIdRef.current });
@@ -92,7 +134,19 @@ export function Player({
 
   const FlashIcon = flash && FLASH_ICONS[flash.kind];
   const type = mimeFor(path);
-  const src = toMediaSrc(path);
+
+  if (source.status === "failed") {
+    return (
+      <MediaFailureNotice
+        reason={source.reason}
+        onRetry={() => setAttempt((n) => n + 1)}
+      />
+    );
+  }
+  if (source.status === "resolving") {
+    return <div className="h-full w-full" aria-busy="true" />;
+  }
+  const { src } = source;
 
   // Anchored to the box's edges rather than sized at 100% of it: WebKit
   // resolves a percentage height against the aspect-ratio height, ignoring the
@@ -162,3 +216,27 @@ const FLASH_ICONS = {
   forward: ChevronsRight,
   back: ChevronsLeft,
 } as const;
+
+function MediaFailureNotice({
+  reason,
+  onRetry,
+}: {
+  reason: MediaFailure;
+  onRetry: () => void;
+}) {
+  const copy = FAILURE_COPY[reason];
+  const Icon = copy.icon;
+  return (
+    <div
+      role="alert"
+      className="flex h-full w-full flex-col items-center justify-center gap-2 bg-card px-6 text-center text-muted-foreground"
+    >
+      <Icon className="size-11 opacity-40" />
+      <div className="text-base font-semibold text-foreground">{copy.title}</div>
+      <div className="max-w-80 text-xs">{copy.body}</div>
+      <Button variant="outline" size="sm" className="mt-2 text-xs" onClick={onRetry}>
+        Try again
+      </Button>
+    </div>
+  );
+}
