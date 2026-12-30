@@ -1,6 +1,6 @@
 import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
-import { revealItemInDir } from "@tauri-apps/plugin-opener";
+import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 
@@ -15,6 +15,13 @@ export type FileNode = {
 // bridge is absent — degrade to a demo so the UI still renders and can be
 // inspected. This whole branch is dead in the shipped app.
 export const isTauri = "__TAURI_INTERNALS__" in window;
+
+// Rust returns backslash paths on Windows, forward slashes elsewhere; the web
+// build only ever sees "/"-separated synthetic paths. Decide once from the
+// platform: sniffing each path would pick "\" for a POSIX folder whose name
+// merely contains a backslash.
+export const SEP: "/" | "\\" =
+  isTauri && navigator.userAgent.includes("Windows") ? "\\" : "/";
 
 function demoVideos(folder: string, count: number): FileNode[] {
   return Array.from({ length: count }, (_, i) => {
@@ -98,4 +105,17 @@ export function onFolderDrop(handlers: DropHandlers): Promise<UnlistenFn> {
       handlers.onDrop?.(p.paths ?? []);
     }
   });
+}
+
+export function waitOAuthCode(): Promise<string> {
+  if (!isTauri) return Promise.reject(new Error("Google sign-in needs the desktop app."));
+  return invoke<string>("oauth_wait_code");
+}
+
+export async function openExternal(url: string): Promise<void> {
+  if (!isTauri) {
+    window.open(url, "_blank", "noopener");
+    return;
+  }
+  await openUrl(url);
 }
