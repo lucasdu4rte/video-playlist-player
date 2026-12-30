@@ -47,32 +47,39 @@ type Props = {
 export function PlayerArea(props: Props) {
   const { video } = props;
   const showDetails = Boolean(video) && props.showDetails;
+  const lastFolder = props.folderTrail.at(-1);
 
   return (
-    <div className="flex h-full min-h-0 min-w-0 flex-col px-8 pb-5">
-      <div className="flex h-[68px] flex-none items-center justify-between gap-3">
+    <div className="flex h-full min-h-0 min-w-0 flex-col overflow-y-auto px-3 pb-4 sm:px-8 sm:pb-5">
+      <div className="flex min-h-12 flex-none items-center justify-between gap-3 py-2 sm:h-[68px] sm:py-0">
         <nav className="flex min-w-0 items-center gap-2 text-xs text-muted-foreground">
           {props.sidebarCollapsed && (
             <button
               onClick={props.onExpandSidebar}
               aria-label="Show library"
-              className="mr-1 text-muted-foreground hover:text-foreground"
+              className="mr-1 shrink-0 text-muted-foreground hover:text-foreground"
             >
               <PanelLeftOpen className="size-[18px]" />
             </button>
           )}
           <button
             onClick={props.onHome}
-            className="flex items-center gap-1.5 hover:text-foreground"
+            className="flex shrink-0 items-center gap-1.5 hover:text-foreground"
           >
             <HomeIcon className="size-3.5" /> Home
           </button>
           {video && (
             <>
-              {props.folderTrail.map((name) => (
-                <span key={name} className="flex min-w-0 items-center gap-2">
+              {props.folderTrail.map((name, index) => (
+                <span
+                  key={`${name}-${index}`}
+                  className={cn(
+                    "flex min-w-0 items-center gap-2",
+                    index < props.folderTrail.length - 1 && "hidden sm:flex"
+                  )}
+                >
                   <ChevronRight className="size-3.5 shrink-0" />
-                  <span className="max-w-52 truncate">{name}</span>
+                  <span className="max-w-28 truncate sm:max-w-52">{name}</span>
                 </span>
               ))}
               <ChevronRight className="size-3.5 shrink-0" />
@@ -89,7 +96,10 @@ export function PlayerArea(props: Props) {
             onClick={props.onToggleDetails}
             className="flex shrink-0 items-center gap-1.5 text-xs text-muted-foreground hover:text-foreground"
           >
-            {props.showDetails ? "Hide details" : "Show details"}
+            <span className="hidden sm:inline">
+              {props.showDetails ? "Hide details" : "Show details"}
+            </span>
+            <span className="sm:hidden">Details</span>
             <ChevronDown
               className={cn(
                 "size-3.5 transition-transform",
@@ -108,7 +118,7 @@ export function PlayerArea(props: Props) {
           {video ? (
             props.children
           ) : (
-            <div className="flex h-full flex-col items-center justify-center gap-2 bg-card text-center text-muted-foreground">
+            <div className="flex h-full flex-col items-center justify-center gap-2 bg-card px-4 text-center text-muted-foreground">
               <PlaySquare className="size-11 opacity-40" />
               <div className="text-base font-semibold text-foreground">
                 No video selected
@@ -123,12 +133,10 @@ export function PlayerArea(props: Props) {
 
       {showDetails && video && (
         <>
-          <div className="flex flex-none items-end justify-between gap-5 px-0.5 pb-5 pt-6">
+          <div className="flex flex-none flex-col gap-4 px-0.5 pb-4 pt-5 sm:flex-row sm:items-end sm:justify-between sm:gap-5 sm:pb-5 sm:pt-6">
             <div className="min-w-0">
-              <p className="eyebrow mb-2">
-                {props.folderTrail.at(-1) ?? ""}
-              </p>
-              <h1 className="truncate text-[26px] font-semibold tracking-[-0.03em]">
+              <p className="eyebrow mb-2">{lastFolder ?? ""}</p>
+              <h1 className="truncate text-xl font-semibold tracking-[-0.03em] sm:text-[26px]">
                 {video.name}
               </h1>
               <p className="mt-2 text-xs text-muted-foreground">
@@ -137,7 +145,7 @@ export function PlayerArea(props: Props) {
                 {props.watched ? "Watched" : "Not finished"}
               </p>
             </div>
-            <div className="flex shrink-0 gap-2">
+            <div className="flex shrink-0 flex-wrap gap-2">
               <Button
                 variant="outline"
                 size="sm"
@@ -170,7 +178,7 @@ export function PlayerArea(props: Props) {
           </div>
 
           {props.nextVideo && (
-            <div className="flex flex-none items-center justify-between gap-4 border-t pt-4">
+            <div className="flex flex-none flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
               <div className="flex min-w-0 items-center gap-3">
                 <span className="eyebrow shrink-0">Up next</span>
                 <MiddleTruncate
@@ -181,7 +189,7 @@ export function PlayerArea(props: Props) {
                   {formatTime(Playback.duration(props.nextVideo.path)) ?? ""}
                 </span>
               </div>
-              <Button size="sm" className="shrink-0 text-xs" onClick={props.onNext}>
+              <Button size="sm" className="shrink-0 self-start text-xs sm:self-auto" onClick={props.onNext}>
                 Next video <SkipForward className="size-[15px]" />
               </Button>
             </div>

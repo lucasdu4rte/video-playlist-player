@@ -41,6 +41,7 @@ type Props = {
   onQueryChange: (q: string) => void;
   onToggleHideWatched: () => void;
   onCollapse: () => void;
+  canCollapse?: boolean;
   onToggleExpand: (path: string) => void;
   onPlay: (node: FileNode) => void;
   onMarkWatched: (node: FileNode) => void;
@@ -55,13 +56,15 @@ export function Sidebar(props: Props) {
           <p className="eyebrow mb-1">Library</p>
           <h2 className="truncate text-base font-semibold">{props.rootName}</h2>
         </div>
-        <button
-          onClick={props.onCollapse}
-          aria-label="Collapse library"
-          className="shrink-0 text-muted-foreground hover:text-foreground"
-        >
-          <PanelLeftClose className="size-[18px]" />
-        </button>
+        {props.canCollapse !== false && (
+          <button
+            onClick={props.onCollapse}
+            aria-label="Collapse library"
+            className="shrink-0 text-muted-foreground hover:text-foreground"
+          >
+            <PanelLeftClose className="size-[18px]" />
+          </button>
+        )}
       </div>
 
       <label className="flex items-center gap-2.5 rounded-lg border bg-background px-2.5 py-2 text-muted-foreground focus-within:border-ring">
@@ -73,7 +76,7 @@ export function Sidebar(props: Props) {
           placeholder="Search videos…"
           className="min-w-0 flex-1 select-text bg-transparent text-xs text-foreground outline-none"
         />
-        <kbd className="shrink-0 text-[10px] text-muted-foreground/70">
+        <kbd className="hidden shrink-0 text-[10px] text-muted-foreground/70 sm:inline">
           {IS_MAC ? "⌘K" : "^K"}
         </kbd>
       </label>
@@ -126,9 +129,11 @@ export function Sidebar(props: Props) {
       )}
 
       <div className="mt-2 flex items-center gap-2 border-t px-1.5 pt-4 text-[11px] text-muted-foreground">
-        <Library className="size-[15px]" />
-        <span>{props.roots.length} folders</span>
-        <span className="ml-auto opacity-70">Local library</span>
+        <Library className="size-[15px] shrink-0" />
+        <span className="truncate">{props.roots.length} folders</span>
+        <span className="ml-auto truncate opacity-70">
+          {mode === "web" ? "Shared library" : "Local library"}
+        </span>
       </div>
     </aside>
   );

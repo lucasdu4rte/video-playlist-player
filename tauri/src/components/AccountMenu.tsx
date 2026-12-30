@@ -31,9 +31,15 @@ export function AccountMenu({ account, onSignIn }: Props) {
 
   if (!account)
     return (
-      <Button variant="ghost" size="sm" onClick={onSignIn} className="text-muted-foreground">
+      <Button
+        variant="ghost"
+        size="sm"
+        onClick={onSignIn}
+        aria-label="Sign in"
+        className="text-muted-foreground"
+      >
         <LogIn className="size-4" />
-        Sign in
+        <span className="hidden sm:inline">Sign in</span>
       </Button>
     );
 

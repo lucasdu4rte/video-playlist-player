@@ -56,6 +56,7 @@ import {
   ResizableHandle,
 } from "@/components/ui/resizable";
 import type { ImperativePanelHandle } from "react-resizable-panels";
+import { useCompactLayout } from "@/lib/useCompactLayout";
 
 const SEEK_STEP = 5; // seconds per arrow press
 const HOST_POLL_MS = 60_000;
@@ -90,6 +91,10 @@ export default function App() {
   const [signingIn, setSigningIn] = useState(false);
   const [linkRequest, setLinkRequest] = useState<LinkRequest | null>(null);
   const [remoteRevision, setRemoteRevision] = useState(0);
+
+  const compact = useCompactLayout();
+  const compactRef = useRef(compact);
+  compactRef.current = compact;
 
   const currentTimeRef = useRef(0);
   const lastSavedRef = useRef(0);
@@ -139,6 +144,7 @@ export default function App() {
       setAutoPlayIntent(autoPlay);
       if (node.path === currentVideo?.path) setPlayNonce((n) => n + 1);
       else setCurrentVideo(node);
+      if (compactRef.current) setSidebarCollapsed(true);
       void setWindowTitle(node.name);
       if (rootPath)
         Playback.setLastPlayed({
@@ -312,6 +318,8 @@ export default function App() {
       setPendingWatched(null);
       setExpanded(new Set());
       setQuery("");
+      setSidebarCollapsed(false);
+      setShowingNotes(false);
       let tree: FileNode[] = [];
       try {
         tree = await scanFolder(path);
@@ -396,6 +404,7 @@ export default function App() {
     setRootPath(null);
     setHasOpenedFolder(false);
     setIsLoading(false);
+    setShowingNotes(false);
     bumpRecents((v) => v + 1);
   }, [persistProgress]);
 
@@ -406,6 +415,15 @@ export default function App() {
     setSidebarCollapsed(false);
     requestAnimationFrame(() => searchRef.current?.focus());
   }, []);
+
+  useEffect(() => {
+    if (compact) {
+      if (currentVideo) setSidebarCollapsed(true);
+      return;
+    }
+    setSidebarCollapsed(false);
+    sidebarPanelRef.current?.expand();
+  }, [compact]);
 
   // ---- global shortcuts
   const apiRef = useRef({
@@ -585,6 +603,105 @@ export default function App() {
 
       {!hasOpenedFolder ? (
         homeScreen
+      ) : compact ? (
+        <div className="relative flex min-h-0 flex-1">
+          {sidebarCollapsed && currentVideo ? (
+            <PlayerArea
+              video={currentVideo}
+              folderTrail={folderTrailFor(currentVideo)}
+              watched={currentVideo ? watched.has(currentVideo.path) : false}
+              nextVideo={nextVideo}
+              autoplayNext={autoplayNext}
+              showingNotes={showingNotes}
+              hasNotes={currentVideo ? noted.has(currentVideo.path) : false}
+              showDetails={showDetails}
+              sidebarCollapsed={sidebarCollapsed}
+              onHome={goHome}
+              onExpandSidebar={() => setSidebarCollapsed(false)}
+              onNext={playNext}
+              onToggleAutoplay={() => setAutoplayNext((v) => !v)}
+              onToggleNotes={toggleNotes}
+              onToggleDetails={() => {
+                const next = !showDetails;
+                setShowDetails(next);
+                setShowDetailsState(next);
+              }}
+            >
+              {currentVideo && (
+                <>
+                  <Player
+                    ref={playerRef}
+                    key={`${currentVideo.path}#${playNonce}`}
+                    path={currentVideo.path}
+                    autoPlay={autoPlayIntent}
+                    resumeSeconds={resumeSeconds}
+                    speed={speed}
+                    onEnded={stableEnded}
+                    onProgress={stableProgress}
+                    onPlayingChange={stablePlaying}
+                    onSpeedChange={stableSpeed}
+                    onDuration={stableDuration}
+                  />
+                  {pendingWatched && (
+                    <WatchedBanner
+                      video={pendingWatched}
+                      hasNext={hasNext}
+                      onSkip={() => skipPendingToNext(pendingWatched)}
+                      onRestart={() => restartFromBeginning(pendingWatched)}
+                    />
+                  )}
+                </>
+              )}
+            </PlayerArea>
+          ) : (
+            <Sidebar
+              rootName={rootName}
+              roots={visibleRoots}
+              totalVideos={totalVideos}
+              isLoading={isLoading}
+              hideWatched={hideWatched}
+              watched={watched}
+              noted={noted}
+              expanded={expanded}
+              currentPath={currentVideo?.path ?? null}
+              query={query}
+              searchRef={searchRef}
+              onQueryChange={setQuery}
+              onToggleHideWatched={() => setHideWatched((v) => !v)}
+              onCollapse={() => setSidebarCollapsed(true)}
+              canCollapse={currentVideo !== null}
+              onToggleExpand={(path) =>
+                setExpanded((prev) => {
+                  const next = new Set(prev);
+                  next.has(path) ? next.delete(path) : next.add(path);
+                  return next;
+                })
+              }
+              onPlay={handleVideoTap}
+              onMarkWatched={markWatched}
+              onMarkUnwatched={markUnwatched}
+            />
+          )}
+
+          {showingNotes && currentVideo && (
+            <div className="absolute inset-0 z-30 flex justify-end bg-black/40">
+              <button
+                type="button"
+                aria-label="Close notes"
+                className="min-w-0 flex-1"
+                onClick={() => setShowingNotes(false)}
+              />
+              <div className="h-full w-[min(100%,22rem)] shadow-2xl">
+                <NotesPanel
+                  key={remoteRevision}
+                  video={currentVideo}
+                  onNotesChange={() => setNoted(new Set(Notes.paths()))}
+                  onClose={() => setShowingNotes(false)}
+                />
+              </div>
+            </div>
+          )}
+        </div>
       ) : (
         <div className="flex min-h-0 flex-1">
           <ResizablePanelGroup

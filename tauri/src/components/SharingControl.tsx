@@ -169,25 +169,33 @@ function StatusButton({
   switch (phase.kind) {
     case "installing":
       return (
-        <Button variant="ghost" size="sm" disabled>
+        <Button variant="ghost" size="sm" disabled aria-label="Downloading cloudflared">
           <Loader2 className="animate-spin" />
-          Downloading cloudflared ({megabytes(phase.downloadBytes)})…
+          <span className="hidden sm:inline">
+            Downloading cloudflared ({megabytes(phase.downloadBytes)})…
+          </span>
         </Button>
       );
     case "starting":
       return (
-        <Button variant="ghost" size="sm" disabled>
+        <Button variant="ghost" size="sm" disabled aria-label="Starting web access">
           <Loader2 className="animate-spin" />
-          Starting web access…
+          <span className="hidden sm:inline">Starting web access…</span>
         </Button>
       );
     case "on":
       return (
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="sm" onClick={onTurnOff} className="text-primary">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onTurnOff}
+              aria-label="Turn off web access"
+              className="text-primary"
+            >
               <Globe />
-              Web access on
+              <span className="hidden sm:inline">Web access on</span>
             </Button>
           </TooltipTrigger>
           <TooltipContent>Turn off web access</TooltipContent>
@@ -197,9 +205,15 @@ function StatusButton({
       return (
         <Tooltip>
           <TooltipTrigger asChild>
-            <Button variant="ghost" size="sm" onClick={onTurnOn} className="text-destructive">
+            <Button
+              variant="ghost"
+              size="sm"
+              onClick={onTurnOn}
+              aria-label="Web access failed, retry"
+              className="text-destructive"
+            >
               <Globe />
-              Web access failed · Retry
+              <span className="hidden sm:inline">Web access failed · Retry</span>
             </Button>
           </TooltipTrigger>
           <TooltipContent className="max-w-80">{phase.message}</TooltipContent>
@@ -207,9 +221,15 @@ function StatusButton({
       );
     default:
       return (
-        <Button variant="ghost" size="sm" onClick={onTurnOn} className="text-muted-foreground">
+        <Button
+          variant="ghost"
+          size="sm"
+          onClick={onTurnOn}
+          aria-label="Web access"
+          className="text-muted-foreground"
+        >
           <Globe />
-          Web access
+          <span className="hidden sm:inline">Web access</span>
         </Button>
       );
   }

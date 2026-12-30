@@ -50,12 +50,12 @@ export function WebHome({ onOpen }: Props) {
     <div className="relative min-h-0 flex-1 overflow-auto">
       <div className="mx-auto max-w-[1180px] px-4 pb-20 pt-10 sm:px-11 sm:pt-14">
         <section className="flex flex-col gap-6 pb-10 sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:pb-14">
-          <div>
+          <div className="min-w-0">
             <p className="eyebrow mb-3">Shared libraries</p>
             <h1 className="text-3xl font-semibold tracking-[-0.04em] sm:text-5xl">
               Pick up where you left off.
             </h1>
-            <p className="mt-4 text-[17px] text-muted-foreground">
+            <p className="mt-4 break-all text-[17px] text-muted-foreground">
               Signed in as {email}
             </p>
           </div>

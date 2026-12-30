@@ -1,4 +1,5 @@
 import { useEffect, useState, type ReactNode } from "react";
+import { AppLogo } from "@/components/AppLogo";
 import { Button } from "@/components/ui/button";
 import { SignInScreen } from "@/components/SignInScreen";
 import { currentAccount, onAccountChange, signOut, type Account } from "@/lib/auth";
@@ -65,15 +66,15 @@ export function WebGate({ children }: { children: ReactNode }) {
   if (gate.kind === "unreachable") {
     return (
       <GateMessage
-        title="Couldn't reach the server"
-        body="Check your connection and try again."
+        title="Couldn't connect"
+        body="Check your internet and try again."
         action={<Button onClick={() => window.location.reload()}>Try again</Button>}
       />
     );
   }
   return (
     <GateMessage
-      title="You're not on the guest list"
+      title="You need an invite"
       body={`Ask the owner to invite ${gate.account.email}.`}
       action={
         <Button variant="outline" onClick={() => void signOut()}>
@@ -94,8 +95,9 @@ function GateMessage({
   action?: ReactNode;
 }) {
   return (
-    <main className="grid h-full place-items-center px-4">
+    <main className="grid h-full place-items-center overflow-auto px-4 py-8">
       <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+        <AppLogo />
         <h1 className="text-2xl font-semibold tracking-[-0.03em]">{title}</h1>
         {body && <p className="text-sm text-muted-foreground">{body}</p>}
         {action}

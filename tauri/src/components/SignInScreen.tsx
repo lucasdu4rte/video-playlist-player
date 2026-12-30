@@ -1,4 +1,5 @@
 import { useState, type FormEvent } from "react";
+import { AppLogo } from "@/components/AppLogo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { verifyEmailCode } from "@/lib/auth";
@@ -52,20 +53,21 @@ export function SignInScreen() {
     void attempt(signInWithGoogleRedirect, "Couldn't start Google sign-in. Try again.");
 
   return (
-    <main className="grid h-full place-items-center overflow-auto px-4 py-10">
+    <main className="grid h-full place-items-center overflow-auto px-4 py-8 sm:py-10">
       <div className="flex w-full max-w-sm flex-col gap-6">
-        <header className="flex flex-col gap-2 text-center">
-          <h1 className="text-2xl font-semibold tracking-[-0.03em]">Sign in to watch</h1>
-          <p className="text-sm text-muted-foreground">
-            Only invited people can open these libraries.
-          </p>
+        <header className="flex flex-col items-center gap-3 text-center">
+          <AppLogo />
+          <div className="flex flex-col gap-1">
+            <h1 className="text-2xl font-semibold tracking-[-0.03em]">Video Playlist Player</h1>
+            <p className="text-sm text-muted-foreground">Sign in to watch</p>
+          </div>
         </header>
 
         {sentTo ? (
           <form onSubmit={verifyCode} className="flex flex-col gap-3">
             <p className="text-sm">
-              <strong>Check your email.</strong> We sent a link to {sentTo}. Open it
-              on this device, or enter the 6-digit code from the same email.
+              Check your email. Open the link we sent to {sentTo}, or type the
+              6-digit code.
             </p>
             <Input
               value={code}
@@ -104,7 +106,7 @@ export function SignInScreen() {
                 aria-label="Email"
               />
               <Button type="submit" variant="outline" disabled={busy}>
-                Email me a sign-in link
+                Send email
               </Button>
             </form>
           </>
