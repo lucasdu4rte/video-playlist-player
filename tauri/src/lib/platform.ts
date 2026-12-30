@@ -144,3 +144,31 @@ export function setServerLibraries(libraries: SharedLibrary[]): Promise<void> {
   if (!isTauri) return Promise.resolve();
   return invoke("server_set_libraries", { libraries });
 }
+
+export type TunnelStatus = {
+  installed: boolean;
+  source: "path" | "bundled" | null;
+  downloadBytes: number;
+};
+
+const DESKTOP_ONLY = "Web access needs the desktop app";
+
+export function tunnelStatus(): Promise<TunnelStatus> {
+  if (!isTauri) return Promise.reject(new Error(DESKTOP_ONLY));
+  return invoke("tunnel_status");
+}
+
+export function installTunnel(): Promise<void> {
+  if (!isTauri) return Promise.reject(new Error(DESKTOP_ONLY));
+  return invoke("tunnel_install");
+}
+
+export function startTunnel(): Promise<string> {
+  if (!isTauri) return Promise.reject(new Error(DESKTOP_ONLY));
+  return invoke("tunnel_start");
+}
+
+export function stopTunnel(): Promise<void> {
+  if (!isTauri) return Promise.resolve();
+  return invoke("tunnel_stop");
+}

@@ -1,3 +1,5 @@
+import type { FileNode } from "./platform";
+
 export function toRelPath(path: string, root: string, sep: string): string | null {
   const prefix = root + sep;
   if (!path.startsWith(prefix)) return null;
@@ -25,4 +27,14 @@ export function parseWebPath(
   const libraryId = path.slice(1, slash);
   if (!libraryId) return null;
   return { libraryId, relPath };
+}
+
+/** Copies the tree with every path rewritten as a rel_path; nodes outside root are dropped. */
+export function relativizeTree(nodes: FileNode[], root: string, sep: string): FileNode[] {
+  return nodes.flatMap((node) => {
+    const relPath = toRelPath(node.path, root, sep);
+    if (relPath === null) return [];
+    if (!node.children) return [{ ...node, path: relPath }];
+    return [{ ...node, path: relPath, children: relativizeTree(node.children, root, sep) }];
+  });
 }

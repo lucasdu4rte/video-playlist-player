@@ -1,4 +1,4 @@
-import { useEffect, useState } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import {
   FolderOpen,
   Plus,
@@ -10,6 +10,7 @@ import { Button } from "@/components/ui/button";
 import {
   ContextMenu,
   ContextMenuContent,
+  ContextMenuCheckboxItem,
   ContextMenuItem,
   ContextMenuSeparator,
   ContextMenuTrigger,
@@ -24,6 +25,12 @@ import {
 } from "@/components/ui/dialog";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { pathExists, revealInFinder } from "@/lib/platform";
+import {
+  onWebLibraries,
+  setOnWeb,
+  sharingAccount,
+  subscribeSharing,
+} from "@/lib/sharing";
 import {
   Watched,
   Notes,
@@ -94,6 +101,14 @@ export function Home({
   signedIn,
 }: Props) {
   const [dialog, setDialog] = useState<DialogState>(null);
+  const account = useSyncExternalStore(subscribeSharing, sharingAccount);
+  const shared = useSyncExternalStore(subscribeSharing, onWebLibraries);
+
+  const toggleWeb = (folder: RecentFolder, value: boolean) => {
+    setOnWeb(Recents.libraryIdFor(folder.path), value).catch((e) =>
+      console.error("toggle web access failed", e)
+    );
+  };
 
   const folders = Recents.folders;
   const last = Playback.last;
@@ -165,9 +180,12 @@ export function Home({
             <RecentCard
               key={folder.id}
               folder={folder}
+              canShare={account !== null}
+              onWeb={shared.has(Recents.libraryIdFor(folder.path))}
               onOpen={() => void openFolder(folder)}
               onReveal={() => void revealInFinder(folder.path)}
               onRemove={() => requestRemove(folder)}
+              onToggleWeb={(value) => toggleWeb(folder, value)}
             />
           ))}
 
@@ -299,14 +317,20 @@ function removalMessage(c: RemoveCandidate, signedIn: boolean) {
 
 function RecentCard({
   folder,
+  canShare,
+  onWeb,
   onOpen,
   onReveal,
   onRemove,
+  onToggleWeb,
 }: {
   folder: RecentFolder;
+  canShare: boolean;
+  onWeb: boolean;
   onOpen: () => void;
   onReveal: () => void;
   onRemove: () => void;
+  onToggleWeb: (value: boolean) => void;
 }) {
   const [available, setAvailable] = useState(true);
 
@@ -363,6 +387,15 @@ function RecentCard({
         <ContextMenuItem disabled={!available} onClick={onReveal}>
           Reveal in file manager
         </ContextMenuItem>
+        {canShare && (
+          <ContextMenuCheckboxItem
+            checked={onWeb}
+            disabled={!available && !onWeb}
+            onCheckedChange={onToggleWeb}
+          >
+            Available on web
+          </ContextMenuCheckboxItem>
+        )}
         <ContextMenuSeparator />
         <ContextMenuItem variant="destructive" onClick={onRemove}>
           Remove from recents

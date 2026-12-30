@@ -10,10 +10,6 @@ const applyTheme = () =>
 applyTheme();
 mq.addEventListener("change", applyTheme);
 
-if (import.meta.env.DEV) {
-  void import("@/lib/devServer").then((m) => m.installDevServer());
-}
-
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
     <TooltipProvider delayDuration={300}>

@@ -37,6 +37,7 @@ import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { SignInDialog } from "@/components/SignInDialog";
 import { LinkLibraryDialog } from "@/components/LinkLibraryDialog";
 import { currentAccount, onAccountChange, type Account } from "@/lib/auth";
+import { isSharing, publishTree, trackAccount } from "@/lib/sharing";
 import {
   RemoteChanges,
   flushNow,
@@ -312,6 +313,11 @@ export default function App() {
       setRoots(tree);
       setIsLoading(false);
       Recents.record(path, name);
+      if (isSharing()) {
+        publishTree(Recents.libraryIdFor(path), tree, path).catch((e) =>
+          console.error("publish tree failed", e)
+        );
+      }
       void registerOpenedLibrary(path, name).then((request) => {
         if (scanTokenRef.current === token) setLinkRequest(request);
       });
@@ -443,6 +449,8 @@ export default function App() {
     window.addEventListener("keydown", onKey);
     return () => window.removeEventListener("keydown", onKey);
   }, []);
+
+  useEffect(() => trackAccount(), []);
 
   useEffect(() => {
     const unlisten = onFolderDrop({

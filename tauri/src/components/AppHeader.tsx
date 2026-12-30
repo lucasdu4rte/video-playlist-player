@@ -6,6 +6,7 @@ import {
   TooltipTrigger,
 } from "@/components/ui/tooltip";
 import { AccountMenu } from "@/components/AccountMenu";
+import { SharingControl } from "@/components/SharingControl";
 import type { Account } from "@/lib/auth";
 import { cn } from "@/lib/utils";
 
@@ -68,6 +69,7 @@ export function AppHeader({
       </div>
 
       <div className="ml-auto flex items-center gap-1">
+        <SharingControl />
         <AccountMenu account={account} onSignIn={onSignIn} />
         <Tooltip>
           <TooltipTrigger asChild>

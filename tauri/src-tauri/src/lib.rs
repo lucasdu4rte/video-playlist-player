@@ -7,6 +7,8 @@ use std::time::Duration;
 use serde::Serialize;
 use tauri::Manager;
 
+mod tunnel;
+
 const VIDEO_EXTS: &[&str] = &[
     "mp4", "mov", "m4v", "avi", "mkv", "wmv", "ts", "mpg", "mpeg",
 ];
@@ -148,6 +150,7 @@ pub fn run() {
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
         .manage(server::ServerState::default())
+        .manage(tunnel::TunnelState::default())
         .invoke_handler(tauri::generate_handler![
             scan_folder,
             path_exists,
@@ -155,7 +158,16 @@ pub fn run() {
             server::server_start,
             server::server_stop,
             server::server_set_libraries,
+            tunnel::tunnel_status,
+            tunnel::tunnel_install,
+            tunnel::tunnel_start,
+            tunnel::tunnel_stop,
         ])
-        .run(tauri::generate_context!())
-        .expect("error while running tauri application");
+        .build(tauri::generate_context!())
+        .expect("error while building tauri application")
+        .run(|app, event| {
+            if let tauri::RunEvent::Exit = event {
+                tunnel::shutdown(app);
+            }
+        });
 }
