@@ -1,6 +1,6 @@
 import type { Account } from "@/lib/auth";
 import { newerKeys } from "@/lib/lww";
-import { SEP } from "@/lib/platform";
+import { mode, SEP } from "@/lib/platform";
 import {
   Dirty,
   LocalChanges,
@@ -211,6 +211,7 @@ async function registerRecents() {
 }
 
 async function registerLibrary(libraryId: string, name: string): Promise<void> {
+  if (mode !== "tauri") return;
   if (!account) return;
   const now = new Date().toISOString();
   const supabase = await getSupabase();

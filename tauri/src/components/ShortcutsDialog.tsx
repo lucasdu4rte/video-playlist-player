@@ -4,12 +4,15 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { mode } from "@/lib/platform";
 
 const IS_MAC = navigator.platform.toLowerCase().includes("mac");
 const mod = IS_MAC ? "⌘" : "Ctrl";
 
+const OPEN_FOLDER: [string, string][] = mode === "web" ? [] : [["Open folder", `${mod} O`]];
+
 const SHORTCUTS: [string, string][] = [
-  ["Open folder", `${mod} O`],
+  ...OPEN_FOLDER,
   ["Back to home", `${mod} ⇧ H`],
   ["Search the library", `${mod} K`],
   ["Toggle notes", `${mod} N`],

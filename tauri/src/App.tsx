@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
+  mode,
   scanFolder,
   pathExists,
   pickFolder,
@@ -7,6 +8,10 @@ import {
   setWindowTitle,
   type FileNode,
 } from "@/lib/platform";
+import { hostStatus } from "@/lib/host";
+import { webRoot } from "@/lib/libraryPath";
+import type { WebLibrary } from "@/lib/webLibrary";
+import { WebHome } from "@/components/WebHome";
 import {
   Watched,
   Notes,
@@ -53,10 +58,13 @@ import {
 import type { ImperativePanelHandle } from "react-resizable-panels";
 
 const SEEK_STEP = 5; // seconds per arrow press
+const HOST_POLL_MS = 60_000;
 
 export default function App() {
   const [roots, setRoots] = useState<FileNode[]>([]);
   const [rootPath, setRootPath] = useState<string | null>(null);
+  const [rootName, setRootName] = useState("Library");
+  const [hostOffline, setHostOffline] = useState(false);
   const [hasOpenedFolder, setHasOpenedFolder] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
   const [hideWatched, setHideWatched] = useState(false);
@@ -109,10 +117,10 @@ export default function App() {
     (node: FileNode | null): string[] => {
       if (!node) return [];
       const ancestors = ancestorsOf(roots, node);
-      if (ancestors.length === 0) return rootPath ? [basename(rootPath)] : [];
+      if (ancestors.length === 0) return rootPath ? [rootName] : [];
       return [...ancestors].reverse().map(basename);
     },
-    [roots, rootPath]
+    [roots, rootPath, rootName]
   );
 
   const parentFolderName = useCallback(
@@ -291,14 +299,15 @@ export default function App() {
 
   // ---- folder loading / routing
   const openFolder = useCallback(
-    async (path: string) => {
+    async (path: string, displayName?: string) => {
       persistProgress();
       void releaseWake();
-      const name = path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+      const name = displayName ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path;
       const token = ++scanTokenRef.current;
       setIsLoading(true);
       setHasOpenedFolder(true);
       setRootPath(path);
+      setRootName(name);
       setCurrentVideo(null);
       setPendingWatched(null);
       setExpanded(new Set());
@@ -345,6 +354,15 @@ export default function App() {
     const path = await pickFolder();
     if (path) void openFolder(path);
   }, [openFolder]);
+
+  const openLibrary = useCallback(
+    (library: WebLibrary) => {
+      const root = webRoot(library.id);
+      Recents.link(root, library.id);
+      void openFolder(root, library.name);
+    },
+    [openFolder]
+  );
 
   const resumeLast = useCallback(
     (root: string, videoPath: string) => {
@@ -478,6 +496,25 @@ export default function App() {
     };
   }, [persistProgress]);
 
+  const videoOpen = currentVideo !== null;
+  useEffect(() => {
+    if (mode !== "web") return;
+    let alive = true;
+    const check = () => {
+      void hostStatus().then((status) => {
+        if (alive) setHostOffline(!status.online);
+      });
+    };
+    check();
+    window.addEventListener("focus", check);
+    const timer = videoOpen ? window.setInterval(check, HOST_POLL_MS) : undefined;
+    return () => {
+      alive = false;
+      window.removeEventListener("focus", check);
+      window.clearInterval(timer);
+    };
+  }, [videoOpen]);
+
   useEffect(() => {
     // Token refreshes hand back a new object for the same user; keep the old
     // one so the sync effect below does not restart.
@@ -490,7 +527,7 @@ export default function App() {
   }, []);
 
   useEffect(() => {
-    if (!account) return;
+    if (!account || mode !== "tauri") return;
     return startSync(account);
   }, [account]);
 
@@ -518,7 +555,22 @@ export default function App() {
   const hasNext = pendingWatched ? Boolean(videoAfter(roots, pendingWatched)) : false;
   const resumeSeconds =
     currentVideo && autoPlayIntent ? Watched.getProgress(currentVideo.path) ?? 0 : 0;
-  const rootName = rootPath?.split(/[\\/]/).filter(Boolean).pop() ?? "Library";
+  const homeScreen =
+    mode === "web" ? (
+      <WebHome onOpen={openLibrary} />
+    ) : (
+      <Home
+        dropping={dropping}
+        onOpenFolder={selectFolder}
+        onOpenPath={openFolder}
+        onResume={resumeLast}
+        onChanged={() => {
+          setWatchedState(new Set(Watched.watched));
+          bumpRecents((v) => v + 1);
+        }}
+        signedIn={account !== null}
+      />
+    );
 
   return (
     <div className="flex h-full flex-col">
@@ -528,20 +580,11 @@ export default function App() {
         onShowShortcuts={() => setShowShortcuts(true)}
         account={account}
         onSignIn={() => setSigningIn(true)}
+        hostOffline={mode === "web" && hostOffline}
       />
 
       {!hasOpenedFolder ? (
-        <Home
-          dropping={dropping}
-          onOpenFolder={selectFolder}
-          onOpenPath={openFolder}
-          onResume={resumeLast}
-          onChanged={() => {
-            setWatchedState(new Set(Watched.watched));
-            bumpRecents((v) => v + 1);
-          }}
-          signedIn={account !== null}
-        />
+        homeScreen
       ) : (
         <div className="flex min-h-0 flex-1">
           <ResizablePanelGroup

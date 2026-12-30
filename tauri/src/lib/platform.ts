@@ -4,6 +4,9 @@ import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
 import { SUPABASE_KEY, SUPABASE_URL } from "@/lib/supabase";
+import { parseWebPath } from "./libraryPath";
+import { MediaUnavailableError, signMediaUrl } from "./host";
+import { loadWebTree } from "./webLibrary";
 
 export type FileNode = {
   path: string;
@@ -16,6 +19,19 @@ export type FileNode = {
 // bridge is absent — degrade to a demo so the UI still renders and can be
 // inspected. This whole branch is dead in the shipped app.
 export const isTauri = "__TAURI_INTERNALS__" in window;
+
+export type PlatformMode = "tauri" | "web" | "demo";
+
+function detectMode(): PlatformMode {
+  if (isTauri) return "tauri";
+  // Checked on the env rather than supabase.ts to keep this module free of an
+  // import cycle. MODE is required too: the desktop .env also carries the URL,
+  // and `npm run preview` must keep showing the demo tree.
+  if (import.meta.env.MODE === "web" && import.meta.env.VITE_SUPABASE_URL) return "web";
+  return "demo";
+}
+
+export const mode: PlatformMode = detectMode();
 
 // Rust returns backslash paths on Windows, forward slashes elsewhere; the web
 // build only ever sees "/"-separated synthetic paths. Decide once from the
@@ -50,26 +66,34 @@ const DEMO_TREE: FileNode[] = [
 ];
 
 export function scanFolder(path: string): Promise<FileNode[]> {
+  if (mode === "web") return loadWebTree(path);
   if (!isTauri) return Promise.resolve(DEMO_TREE);
   return invoke("scan_folder", { path });
 }
 
 export function pathExists(path: string): Promise<boolean> {
+  if (mode === "web") return Promise.resolve(false);
   if (!isTauri) return Promise.resolve(true);
   return invoke("path_exists", { path });
 }
 
-export function toMediaSrc(path: string): string {
-  return isTauri ? convertFileSrc(path) : path;
+export async function resolveMediaSrc(path: string): Promise<string> {
+  if (mode === "tauri") return convertFileSrc(path);
+  if (mode === "demo") return path;
+  const target = parseWebPath(path);
+  if (!target) throw new MediaUnavailableError("missing");
+  return signMediaUrl(target.libraryId, target.relPath);
 }
 
 export async function pickFolder(): Promise<string | null> {
+  if (mode === "web") return null;
   if (!isTauri) return "/Demo/Course Folder";
   const selected = await open({ directory: true, multiple: false });
   return typeof selected === "string" ? selected : null;
 }
 
 export async function revealInFinder(path: string): Promise<void> {
+  if (!isTauri) return;
   try {
     await revealItemInDir(path);
   } catch (e) {

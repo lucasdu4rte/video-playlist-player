@@ -38,3 +38,20 @@ export function relativizeTree(nodes: FileNode[], root: string, sep: string): Fi
     return [{ ...node, path: relPath, children: relativizeTree(node.children, root, sep) }];
   });
 }
+
+export function webRoot(libraryId: string): string {
+  return `/${libraryId}`;
+}
+
+export function parseWebRoot(root: string): string | null {
+  const match = /^\/([^/]+)$/.exec(root);
+  return match ? match[1] : null;
+}
+
+export function toWebTree(libraryId: string, nodes: FileNode[]): FileNode[] {
+  return nodes.map((node) => ({
+    ...node,
+    path: webPath(libraryId, node.path),
+    children: node.children && toWebTree(libraryId, node.children),
+  }));
+}

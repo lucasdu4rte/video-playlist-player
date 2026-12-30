@@ -20,7 +20,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
-import { revealInFinder, type FileNode } from "@/lib/platform";
+import { mode, revealInFinder, type FileNode } from "@/lib/platform";
 import { countVideos, subtreeHasUnwatched } from "@/lib/tree";
 import { cn } from "@/lib/utils";
 
@@ -208,10 +208,14 @@ function Row({ node, depth, ...props }: Props & { node: FileNode; depth: number 
             Mark as watched
           </ContextMenuItem>
         )}
-        <ContextMenuSeparator />
-        <ContextMenuItem onClick={() => void revealInFinder(node.path)}>
-          Reveal in file manager
-        </ContextMenuItem>
+        {mode !== "web" && (
+          <>
+            <ContextMenuSeparator />
+            <ContextMenuItem onClick={() => void revealInFinder(node.path)}>
+              Reveal in file manager
+            </ContextMenuItem>
+          </>
+        )}
       </ContextMenuContent>
     </ContextMenu>
   );
