@@ -3,6 +3,7 @@ import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
 import type { UnlistenFn } from "@tauri-apps/api/event";
+import { SUPABASE_KEY, SUPABASE_URL } from "@/lib/supabase";
 
 export type FileNode = {
   path: string;
@@ -118,4 +119,28 @@ export async function openExternal(url: string): Promise<void> {
     return;
   }
   await openUrl(url);
+}
+
+export type SharedLibrary = { id: string; root: string };
+
+export async function startServer(libraries: SharedLibrary[]): Promise<void> {
+  if (!isTauri) return;
+  const webOrigin: string | undefined = import.meta.env.VITE_WEB_ORIGIN;
+  const config = {
+    supabaseUrl: SUPABASE_URL,
+    supabaseKey: SUPABASE_KEY,
+    allowedOrigins: webOrigin ? [webOrigin] : [],
+  };
+  await setServerLibraries(libraries);
+  await invoke("server_start", { config });
+}
+
+export function stopServer(): Promise<void> {
+  if (!isTauri) return Promise.resolve();
+  return invoke("server_stop");
+}
+
+export function setServerLibraries(libraries: SharedLibrary[]): Promise<void> {
+  if (!isTauri) return Promise.resolve();
+  return invoke("server_set_libraries", { libraries });
 }

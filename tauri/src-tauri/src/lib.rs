@@ -13,16 +13,16 @@ const VIDEO_EXTS: &[&str] = &[
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
-struct Node {
-    path: String,
+pub(crate) struct Node {
+    pub(crate) path: String,
     name: String,
     #[serde(rename = "type")]
     kind: &'static str,
     #[serde(skip_serializing_if = "Option::is_none")]
-    children: Option<Vec<Node>>,
+    pub(crate) children: Option<Vec<Node>>,
 }
 
-fn is_video(p: &Path) -> bool {
+pub(crate) fn is_video(p: &Path) -> bool {
     p.extension()
         .and_then(|e| e.to_str())
         .map(|e| VIDEO_EXTS.contains(&e.to_lowercase().as_str()))
@@ -81,7 +81,7 @@ fn natural_cmp(a: &str, b: &str) -> Ordering {
     }
 }
 
-fn build_tree(dir: &Path) -> Vec<Node> {
+pub(crate) fn build_tree(dir: &Path) -> Vec<Node> {
     // file_type() comes from the directory entry and does NOT follow symlinks,
     // unlike is_dir(). A symlink loop would otherwise recurse until the stack
     // overflows, which aborts the process rather than raising a catchable panic.
@@ -147,7 +147,15 @@ pub fn run() {
     tauri::Builder::default()
         .plugin(tauri_plugin_dialog::init())
         .plugin(tauri_plugin_opener::init())
-        .invoke_handler(tauri::generate_handler![scan_folder, path_exists, oauth_wait_code])
+        .manage(server::ServerState::default())
+        .invoke_handler(tauri::generate_handler![
+            scan_folder,
+            path_exists,
+            oauth_wait_code,
+            server::server_start,
+            server::server_stop,
+            server::server_set_libraries,
+        ])
         .run(tauri::generate_context!())
         .expect("error while running tauri application");
 }

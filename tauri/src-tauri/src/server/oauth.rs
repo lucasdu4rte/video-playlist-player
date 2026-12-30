@@ -1,16 +1,15 @@
 use std::collections::HashMap;
-use std::sync::{Arc, Mutex};
+use std::sync::atomic::{AtomicBool, Ordering};
+use std::sync::Mutex;
 use std::time::Duration;
 
-use axum::extract::{Query, State};
+use axum::extract::Query;
 use axum::response::Html;
 use axum::routing::get;
 use axum::Router;
-use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 
-// Supabase only redirects to exact allowlisted URLs, so the port cannot float.
-const CALLBACK_ADDR: &str = "127.0.0.1:8787";
+use super::{bind, spawn_server};
 
 const DONE_PAGE: &str = r#"<!doctype html>
 <meta charset="utf-8">
@@ -21,39 +20,32 @@ const DONE_PAGE: &str = r#"<!doctype html>
 </body>"#;
 
 type Outcome = Result<String, String>;
-type PendingCode = Arc<Mutex<Option<oneshot::Sender<Outcome>>>>;
+
+// Supabase redirects to one exact URL, so whichever listener owns the port —
+// the sharing server or the short-lived one below — delivers the code here.
+static PENDING: Mutex<Option<oneshot::Sender<Outcome>>> = Mutex::new(None);
+pub(super) static SHARING_SERVER_UP: AtomicBool = AtomicBool::new(false);
+
+pub(super) fn callback_router() -> Router {
+    Router::new().route("/auth/callback", get(callback))
+}
 
 pub async fn await_oauth_code(timeout: Duration) -> Result<String, String> {
-    let listener = TcpListener::bind(CALLBACK_ADDR).await.map_err(|_| {
-        "Port 8787 is already in use. Close the program using it and try again.".to_string()
-    })?;
+    let own_listener = if SHARING_SERVER_UP.load(Ordering::SeqCst) {
+        None
+    } else {
+        Some(bind().await?)
+    };
     let (code_tx, code_rx) = oneshot::channel();
-    let (stop_tx, stop_rx) = oneshot::channel::<()>();
-    let pending: PendingCode = Arc::new(Mutex::new(Some(code_tx)));
-    let app = Router::new()
-        .route("/auth/callback", get(callback))
-        .with_state(pending);
-    let mut server = tokio::spawn(async move {
-        let _ = axum::serve(listener, app)
-            .with_graceful_shutdown(async {
-                let _ = stop_rx.await;
-            })
-            .await;
-    });
+    *PENDING.lock().unwrap() = Some(code_tx);
+    let own_server = own_listener.map(|listener| spawn_server(listener, callback_router()));
 
     let outcome = tokio::time::timeout(timeout, code_rx).await;
-    let _ = stop_tx.send(());
-    // Bounded so a client that never closes its connection cannot keep the port
-    // held; abort outright if graceful shutdown doesn't finish in time, so the
-    // listener is guaranteed to be dropped before this function returns.
-    if tokio::time::timeout(Duration::from_secs(2), &mut server)
-        .await
-        .is_err()
-    {
-        server.abort();
-        let _ = server.await;
-    }
 
+    PENDING.lock().unwrap().take();
+    if let Some(server) = own_server {
+        server.shutdown().await;
+    }
     match outcome {
         Ok(Ok(result)) => result,
         Ok(Err(_)) => Err("Sign-in was interrupted. Try again.".into()),
@@ -61,17 +53,14 @@ pub async fn await_oauth_code(timeout: Duration) -> Result<String, String> {
     }
 }
 
-async fn callback(
-    State(pending): State<PendingCode>,
-    Query(params): Query<HashMap<String, String>>,
-) -> Html<&'static str> {
+async fn callback(Query(params): Query<HashMap<String, String>>) -> Html<&'static str> {
     let error = params.get("error_description").or(params.get("error"));
     let outcome = match (params.get("code"), error) {
         (Some(code), _) => Ok(code.clone()),
         (None, Some(error)) => Err(format!("Sign-in failed: {error}")),
         (None, None) => Err("Sign-in failed: the callback carried no code.".into()),
     };
-    if let Some(sender) = pending.lock().unwrap().take() {
+    if let Some(sender) = PENDING.lock().unwrap().take() {
         let _ = sender.send(outcome);
     }
     Html(DONE_PAGE)
@@ -81,7 +70,9 @@ async fn callback(
 mod tests {
     use super::*;
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
-    use tokio::net::TcpStream;
+    use tokio::net::{TcpListener, TcpStream};
+
+    const CALLBACK_ADDR: &str = "127.0.0.1:8787";
 
     async fn get_page(path: &str) -> String {
         let mut stream = TcpStream::connect(CALLBACK_ADDR).await.unwrap();
@@ -92,7 +83,8 @@ mod tests {
         response
     }
 
-    // A single test so the phases never race each other for the fixed port.
+    // A single test so the phases never race each other for the fixed port
+    // or the process-wide PENDING slot.
     #[tokio::test]
     async fn callback_listener_lifecycle() {
         let waiting = tokio::spawn(await_oauth_code(Duration::from_secs(5)));
@@ -127,6 +119,17 @@ mod tests {
         assert_eq!(waiting.await.unwrap(), Ok("released".to_string()));
         TcpListener::bind(CALLBACK_ADDR).await.unwrap();
         drop(stuck);
+
+        // With the sharing server holding the port, the code must arrive
+        // through its router instead of a second bind (which would fail).
+        let sharing = spawn_server(bind().await.unwrap(), callback_router());
+        SHARING_SERVER_UP.store(true, Ordering::SeqCst);
+        let waiting = tokio::spawn(await_oauth_code(Duration::from_secs(5)));
+        tokio::time::sleep(Duration::from_millis(100)).await;
+        get_page("/auth/callback?code=shared").await;
+        assert_eq!(waiting.await.unwrap(), Ok("shared".to_string()));
+        SHARING_SERVER_UP.store(false, Ordering::SeqCst);
+        sharing.shutdown().await;
 
         let _busy = TcpListener::bind(CALLBACK_ADDR).await.unwrap();
         let error = await_oauth_code(Duration::from_secs(1)).await.unwrap_err();
