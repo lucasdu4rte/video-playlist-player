@@ -266,8 +266,10 @@ export function Player({
             />
           ))}
         </MediaProvider>
+        {/* The Cast button loads Google's SDK from gstatic.com, which neither CSP allows; without it the button would do nothing. */}
         <DefaultVideoLayout
           icons={defaultLayoutIcons}
+          slots={{ googleCastButton: null }}
           smallLayoutWhen={({ width }) => width < 576}
         />
       </MediaPlayer>
