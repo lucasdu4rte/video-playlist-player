@@ -2,6 +2,7 @@ import type { Session, SupabaseClient } from "@supabase/supabase-js";
 import { getSupabase, supabaseConfigured } from "@/lib/supabase";
 import { openExternal, waitOAuthCode } from "@/lib/platform";
 import { SyncCursor, hasStoredSession } from "@/lib/store";
+import { isRetryableAuthError } from "@/lib/webGate";
 
 export type Account = { userId: string; email: string };
 
@@ -50,7 +51,8 @@ async function storedSession(): Promise<Session | null> {
   // is what exchanges that code; skipping it leaves the user signed out.
   if (!hasStoredSession() && !returningFromAuthRedirect()) return null;
   const supabase = await client();
-  const { data } = await supabase.auth.getSession();
+  const { data, error } = await supabase.auth.getSession();
+  if (error && isRetryableAuthError(error)) throw error;
   return data.session;
 }
 
