@@ -1,4 +1,5 @@
 import type { FileNode } from "./platform";
+import { fetchLiveTree } from "./host";
 import { parseWebRoot, toWebTree } from "./libraryPath";
 import { getSupabase } from "./supabase";
 
@@ -20,6 +21,8 @@ export async function listWebLibraries(): Promise<WebLibrary[]> {
 export async function loadWebTree(root: string): Promise<FileNode[]> {
   const libraryId = parseWebRoot(root);
   if (!libraryId) throw new Error(`not a web library root: ${root}`);
+  const live = await fetchLiveTree(libraryId);
+  if (live !== null) return toWebTree(libraryId, live);
   const supabase = await getSupabase();
   const { data, error } = await supabase
     .from("library_trees")

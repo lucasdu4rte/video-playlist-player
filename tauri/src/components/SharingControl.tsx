@@ -1,4 +1,4 @@
-import { useState, useSyncExternalStore } from "react";
+import { useEffect, useState, useSyncExternalStore } from "react";
 import { Check, Copy, Globe, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -19,11 +19,20 @@ import {
   disableSharing,
   enableSharing,
   isSharing,
+  isSharingStarting,
+  onNeedsTunnelInstall,
   sharingAccount,
+  sharingError,
   subscribeSharing,
 } from "@/lib/sharing";
 
 const WEB_ORIGIN = import.meta.env.VITE_WEB_ORIGIN ?? "";
+
+type LocalPhase =
+  | { kind: "idle" }
+  | { kind: "confirm"; downloadBytes: number }
+  | { kind: "installing"; downloadBytes: number }
+  | { kind: "error"; message: string };
 
 type Phase =
   | { kind: "off" }
@@ -43,34 +52,42 @@ function errorMessage(e: unknown) {
   return "Something went wrong";
 }
 
+function resolvePhase(
+  local: LocalPhase,
+  sharing: boolean,
+  starting: boolean,
+  externalError: string | null
+): Phase {
+  if (local.kind === "confirm" || local.kind === "installing") return local;
+  if (starting) return { kind: "starting" };
+  if (sharing) return { kind: "on" };
+  if (local.kind === "error") return local;
+  if (externalError) return { kind: "error", message: externalError };
+  return { kind: "off" };
+}
+
 export function SharingControl() {
   const account = useSyncExternalStore(subscribeSharing, sharingAccount);
   const sharing = useSyncExternalStore(subscribeSharing, isSharing);
-  const [phase, setPhase] = useState<Phase>(() =>
-    isSharing() ? { kind: "on" } : { kind: "off" }
-  );
+  const starting = useSyncExternalStore(subscribeSharing, isSharingStarting);
+  const externalError = useSyncExternalStore(subscribeSharing, sharingError);
+  const [localPhase, setLocalPhase] = useState<LocalPhase>({ kind: "idle" });
   const [copied, setCopied] = useState(false);
 
-  if (!account) return null;
+  const fail = (e: unknown) => setLocalPhase({ kind: "error", message: errorMessage(e) });
 
-  // Sign-out and page reloads stop sharing outside this component.
-  const current: Phase = phase.kind === "on" && !sharing ? { kind: "off" } : phase;
-  const pendingDownload = current.kind === "confirm" ? current.downloadBytes : 0;
-
-  const fail = (e: unknown) => setPhase({ kind: "error", message: errorMessage(e) });
-
-  const start = async () => {
-    setPhase({ kind: "starting" });
+  const start = async (owner = account) => {
+    if (!owner) return;
+    setLocalPhase({ kind: "idle" });
     try {
-      await enableSharing(account);
-      setPhase({ kind: "on" });
+      await enableSharing(owner);
     } catch (e) {
       fail(e);
     }
   };
 
   const install = async (downloadBytes: number) => {
-    setPhase({ kind: "installing", downloadBytes });
+    setLocalPhase({ kind: "installing", downloadBytes });
     try {
       await installTunnel();
     } catch (e) {
@@ -80,21 +97,36 @@ export function SharingControl() {
     await start();
   };
 
+  useEffect(() => {
+    return onNeedsTunnelInstall((downloadBytes) => {
+      if (downloadBytes === 0) {
+        void install(0);
+        return;
+      }
+      setLocalPhase({ kind: "confirm", downloadBytes });
+    });
+  }, [account]);
+
+  if (!account) return null;
+
+  const current = resolvePhase(localPhase, sharing, starting, externalError);
+  const pendingDownload = current.kind === "confirm" ? current.downloadBytes : 0;
+
   const turnOn = async () => {
     try {
       const status = await tunnelStatus();
-      if (status.installed) return await start();
+      if (status.installed) return await start(account);
       // No pinned build for this platform: let the install call report why.
       if (status.downloadBytes === 0) return await install(0);
-      setPhase({ kind: "confirm", downloadBytes: status.downloadBytes });
+      setLocalPhase({ kind: "confirm", downloadBytes: status.downloadBytes });
     } catch (e) {
       fail(e);
     }
   };
 
   const turnOff = async () => {
+    setLocalPhase({ kind: "idle" });
     await disableSharing();
-    setPhase({ kind: "off" });
   };
 
   const copyLink = async () => {
@@ -130,7 +162,7 @@ export function SharingControl() {
 
       <Dialog
         open={current.kind === "confirm"}
-        onOpenChange={(open) => !open && setPhase({ kind: "off" })}
+        onOpenChange={(open) => !open && setLocalPhase({ kind: "idle" })}
       >
         <DialogContent>
           <DialogHeader>
@@ -144,7 +176,7 @@ export function SharingControl() {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setPhase({ kind: "off" })}>
+            <Button variant="secondary" onClick={() => setLocalPhase({ kind: "idle" })}>
               Cancel
             </Button>
             <Button onClick={() => void install(pendingDownload)}>

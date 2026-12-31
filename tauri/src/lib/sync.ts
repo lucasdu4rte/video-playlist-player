@@ -232,6 +232,14 @@ async function registerLibrary(libraryId: string, name: string): Promise<void> {
   schedulePush();
 }
 
+export function rememberLibrary(libraryId: string, name: string): void {
+  if (!remoteLibraries.some(({ id }) => id === libraryId))
+    remoteLibraries = [...remoteLibraries, { id: libraryId, name }];
+  const root = Recents.pathFor(libraryId);
+  if (root !== null) markLibraryDirty(root);
+  if (account) schedulePush();
+}
+
 export function upsertLibrary(libraryId: string, name: string): Promise<void> {
   return serialized(() => registerLibrary(libraryId, name));
 }
@@ -281,10 +289,14 @@ export function startSync(signedIn: Account): () => void {
   account = signedIn;
   const onDirty = () => schedulePush();
   const onFocus = () => void serialized(pull).catch(() => {});
+  const onVisibility = () => {
+    if (!document.hidden) onFocus();
+  };
   const onFlush = () => void flushNow();
 
   LocalChanges.addEventListener("dirty", onDirty);
   window.addEventListener("focus", onFocus);
+  document.addEventListener("visibilitychange", onVisibility);
   window.addEventListener("online", onFlush);
   window.addEventListener("beforeunload", onFlush);
   void serialized(async () => {
@@ -296,6 +308,7 @@ export function startSync(signedIn: Account): () => void {
   return () => {
     LocalChanges.removeEventListener("dirty", onDirty);
     window.removeEventListener("focus", onFocus);
+    document.removeEventListener("visibilitychange", onVisibility);
     window.removeEventListener("online", onFlush);
     window.removeEventListener("beforeunload", onFlush);
     if (pushTimer !== null) clearTimeout(pushTimer);

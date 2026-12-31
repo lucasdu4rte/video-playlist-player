@@ -2,7 +2,7 @@ import { invoke, convertFileSrc } from "@tauri-apps/api/core";
 import { open } from "@tauri-apps/plugin-dialog";
 import { openUrl, revealItemInDir } from "@tauri-apps/plugin-opener";
 import { getCurrentWebview } from "@tauri-apps/api/webview";
-import type { UnlistenFn } from "@tauri-apps/api/event";
+import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { SUPABASE_KEY, SUPABASE_URL } from "@/lib/supabase";
 import { parseWebPath } from "./libraryPath";
 import { MediaUnavailableError, signMediaUrl } from "./host";
@@ -198,4 +198,47 @@ export function startTunnel(): Promise<string> {
 export function stopTunnel(): Promise<void> {
   if (!isTauri) return Promise.resolve();
   return invoke("tunnel_stop");
+}
+
+export type TrayStatePayload = {
+  signedIn: boolean;
+  sharing: boolean;
+  busy: boolean;
+  webOrigin: string | null;
+};
+
+export function setTrayState(state: TrayStatePayload): Promise<void> {
+  if (!isTauri) return Promise.resolve();
+  return invoke("tray_set_state", state);
+}
+
+export function showMainWindow(): Promise<void> {
+  if (!isTauri) return Promise.resolve();
+  return invoke("show_main_window_cmd");
+}
+
+export function quitApp(): Promise<void> {
+  if (!isTauri) return Promise.resolve();
+  return invoke("app_quit");
+}
+
+function listenEvent(name: string, cb: () => void): Promise<UnlistenFn> {
+  if (!isTauri) return Promise.resolve(() => {});
+  return listen(name, () => cb());
+}
+
+export function onTrayToggleWeb(cb: () => void): Promise<UnlistenFn> {
+  return listenEvent("tray:toggle-web", cb);
+}
+
+export function onSharingHeartbeatTick(cb: () => void): Promise<UnlistenFn> {
+  return listenEvent("sharing:heartbeat-tick", cb);
+}
+
+export function onWindowHidden(cb: () => void): Promise<UnlistenFn> {
+  return listenEvent("app:window-hidden", cb);
+}
+
+export function onAppQuitRequested(cb: () => void): Promise<UnlistenFn> {
+  return listenEvent("app:quit-requested", cb);
 }

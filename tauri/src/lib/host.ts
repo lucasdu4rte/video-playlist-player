@@ -1,7 +1,9 @@
+import type { FileNode } from "./platform";
 import { getSupabase } from "./supabase";
 
 export const HOST_OFFLINE_AFTER_MS = 180_000;
 const REQUEST_TIMEOUT_MS = 4_000;
+const TREE_TIMEOUT_MS = 8_000;
 
 export type HostStatus = { url: string | null; online: boolean };
 
@@ -88,4 +90,21 @@ export async function signMediaUrl(libraryId: string, relPath: string): Promise<
   if (!res.ok) throw new MediaUnavailableError("offline");
   const body = (await res.json()) as { url: string };
   return host.url + body.url;
+}
+
+export async function fetchLiveTree(libraryId: string): Promise<FileNode[] | null> {
+  const host = await hostStatus();
+  if (!host.url || !host.online) return null;
+  let token: string;
+  try {
+    token = await bearerToken();
+  } catch {
+    return null;
+  }
+  const res = await fetch(`${host.url}/api/tree/${encodeURIComponent(libraryId)}`, {
+    headers: { Authorization: `Bearer ${token}` },
+    signal: AbortSignal.timeout(TREE_TIMEOUT_MS),
+  }).catch(() => null);
+  if (!res || !res.ok) return null;
+  return (await res.json()) as FileNode[];
 }

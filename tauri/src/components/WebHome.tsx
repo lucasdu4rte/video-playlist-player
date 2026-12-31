@@ -1,11 +1,14 @@
-import { useEffect, useState } from "react";
-import { FolderOpen, LogOut } from "lucide-react";
+import { useCallback, useEffect, useRef, useState } from "react";
+import { FolderOpen, LogOut, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { currentAccount, signOut } from "@/lib/auth";
 import { webRoot } from "@/lib/libraryPath";
 import { Watched } from "@/lib/store";
 import { listWebLibraries, type WebLibrary } from "@/lib/webLibrary";
+import { cn } from "@/lib/utils";
+
+const REFRESH_INTERVAL_MS = 30_000;
 
 type Listing =
   | { status: "loading" }
@@ -16,8 +19,9 @@ type Props = { onOpen: (library: WebLibrary) => void };
 
 export function WebHome({ onOpen }: Props) {
   const [listing, setListing] = useState<Listing>({ status: "loading" });
-  const [attempt, setAttempt] = useState(0);
+  const [refreshing, setRefreshing] = useState(false);
   const [email, setEmail] = useState("");
+  const reqIdRef = useRef(0);
 
   useEffect(() => {
     let alive = true;
@@ -29,22 +33,40 @@ export function WebHome({ onOpen }: Props) {
     };
   }, []);
 
-  useEffect(() => {
-    let alive = true;
-    setListing({ status: "loading" });
+  const load = useCallback((silent: boolean) => {
+    const id = ++reqIdRef.current;
+    if (silent) setRefreshing(true);
+    else setListing({ status: "loading" });
     listWebLibraries().then(
       (libraries) => {
-        if (alive) setListing({ status: "ready", libraries });
+        if (reqIdRef.current !== id) return;
+        setListing({ status: "ready", libraries });
+        setRefreshing(false);
       },
       (error: unknown) => {
+        if (reqIdRef.current !== id) return;
         console.error("libraries query failed", error);
-        if (alive) setListing({ status: "failed" });
+        if (!silent) setListing({ status: "failed" });
+        setRefreshing(false);
       }
     );
-    return () => {
-      alive = false;
+  }, []);
+
+  useEffect(() => {
+    load(false);
+    const onActive = () => {
+      if (!document.hidden) load(true);
     };
-  }, [attempt]);
+    window.addEventListener("focus", onActive);
+    document.addEventListener("visibilitychange", onActive);
+    const timer = window.setInterval(onActive, REFRESH_INTERVAL_MS);
+    return () => {
+      reqIdRef.current++;
+      window.removeEventListener("focus", onActive);
+      document.removeEventListener("visibilitychange", onActive);
+      window.clearInterval(timer);
+    };
+  }, [load]);
 
   return (
     <div className="relative min-h-0 flex-1 overflow-auto">
@@ -59,21 +81,32 @@ export function WebHome({ onOpen }: Props) {
               Signed in as {email}
             </p>
           </div>
-          <Button
-            variant="outline"
-            size="lg"
-            className="shrink-0 self-start sm:self-auto"
-            onClick={() => void signOut()}
-          >
-            <LogOut className="size-[18px]" />
-            Sign out
-          </Button>
+          <div className="flex shrink-0 items-center gap-2 self-start sm:self-auto">
+            <Button
+              variant="outline"
+              size="lg"
+              disabled={refreshing || listing.status === "loading"}
+              onClick={() => load(listing.status === "ready")}
+              aria-label="Refresh libraries"
+            >
+              <RefreshCw className={cn("size-[18px]", refreshing && "animate-spin")} />
+              Refresh
+            </Button>
+            <Button
+              variant="outline"
+              size="lg"
+              onClick={() => void signOut()}
+            >
+              <LogOut className="size-[18px]" />
+              Sign out
+            </Button>
+          </div>
         </section>
 
         <ListingBody
           listing={listing}
           onOpen={onOpen}
-          onRetry={() => setAttempt((n) => n + 1)}
+          onRetry={() => load(false)}
         />
       </div>
     </div>

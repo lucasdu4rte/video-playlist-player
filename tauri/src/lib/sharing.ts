@@ -3,9 +3,13 @@ import { relativizeTree } from "@/lib/libraryPath";
 import {
   SEP,
   isTauri,
+  onSharingHeartbeatTick,
+  onTrayToggleWeb,
   pathExists,
   scanFolder,
   setServerLibraries,
+  setTrayState,
+  showMainWindow,
   startServer,
   startTunnel,
   stopServer,
@@ -13,28 +17,54 @@ import {
   tunnelStatus,
   type FileNode,
 } from "@/lib/platform";
-import { Recents } from "@/lib/store";
+import { Recents, getWebAccessDesired, setWebAccessDesired } from "@/lib/store";
 import { getSupabase, supabaseConfigured } from "@/lib/supabase";
-import { upsertLibrary } from "@/lib/sync";
+import { rememberLibrary } from "@/lib/sync";
 
 const HEARTBEAT_MS = 60_000;
+const HEARTBEAT_MIN_GAP_MS = 40_000;
+const WEB_ORIGIN: string | null = import.meta.env.VITE_WEB_ORIGIN || null;
 
 // Module state is replaced, never mutated, so the getters below work as
 // useSyncExternalStore snapshots.
 let account: Account | null = null;
 let onWeb: ReadonlySet<string> = new Set();
+let onWebLoadedFor: string | null = null;
 let tunnelUrl: string | null = null;
+let starting = false;
+let lastError: string | null = null;
 let heartbeat: ReturnType<typeof setInterval> | null = null;
+let lastHeartbeatAt = 0;
+let refreshingTrees = false;
+const lastPublishedTree = new Map<string, string>();
 const listeners = new Set<() => void>();
+const installRequestListeners = new Set<(downloadBytes: number) => void>();
+
+function syncTray() {
+  void setTrayState({
+    signedIn: account !== null,
+    sharing: tunnelUrl !== null,
+    busy: starting,
+    webOrigin: WEB_ORIGIN,
+  }).catch(() => {});
+}
 
 function changed() {
   for (const listener of listeners) listener();
+  syncTray();
 }
 
 export function subscribeSharing(listener: () => void): () => void {
   listeners.add(listener);
   return () => {
     listeners.delete(listener);
+  };
+}
+
+export function onNeedsTunnelInstall(listener: (downloadBytes: number) => void): () => void {
+  installRequestListeners.add(listener);
+  return () => {
+    installRequestListeners.delete(listener);
   };
 }
 
@@ -50,8 +80,22 @@ export function isSharing(): boolean {
   return tunnelUrl !== null;
 }
 
+export function isSharingStarting(): boolean {
+  return starting;
+}
+
+export function sharingError(): string | null {
+  return lastError;
+}
+
 function now() {
   return new Date().toISOString();
+}
+
+function errorMessage(e: unknown): string {
+  if (typeof e === "string") return e;
+  if (e && typeof e === "object" && "message" in e) return String(e.message);
+  return "Something went wrong";
 }
 
 function folderName(root: string) {
@@ -79,6 +123,7 @@ async function requireOk(query: PromiseLike<{ error: unknown }>) {
 
 async function publishHost() {
   if (!account || !tunnelUrl) return;
+  lastHeartbeatAt = Date.now();
   const supabase = await getSupabase();
   await requireOk(
     supabase
@@ -111,61 +156,112 @@ async function loadOnWeb(owner: Account): Promise<ReadonlySet<string>> {
   return new Set((data ?? []).map((row: { id: string }) => row.id));
 }
 
-async function publishTreeFromDisk(libraryId: string) {
+async function ensureOnWebLoaded(owner: Account): Promise<void> {
+  if (onWebLoadedFor === owner.userId) return;
+  onWeb = await loadOnWeb(owner);
+  onWebLoadedFor = owner.userId;
+  changed();
+}
+
+async function publishTreeFromDisk(libraryId: string, force = false) {
   const root = Recents.pathFor(libraryId);
   if (!root || !(await pathExists(root))) return;
-  await publishTree(libraryId, await scanFolder(root), root);
+  await publishTree(libraryId, await scanFolder(root), root, force);
 }
 
 export async function publishTree(
   libraryId: string,
   roots: FileNode[],
-  root: string
+  root: string,
+  force = false
 ): Promise<void> {
   // Folder and file names leave the machine only for libraries the owner shared.
   if (!onWeb.has(libraryId)) return;
+  const relTree = relativizeTree(roots, root, SEP);
+  const serialized = JSON.stringify(relTree);
+  if (!force && lastPublishedTree.get(libraryId) === serialized) return;
+
   const supabase = await getSupabase();
   await requireOk(
     supabase
       .from("library_trees")
       .upsert(
-        { library_id: libraryId, tree: relativizeTree(roots, root, SEP), scanned_at: now() },
+        { library_id: libraryId, tree: relTree, scanned_at: now() },
         { onConflict: "library_id" }
       )
   );
+  lastPublishedTree.set(libraryId, serialized);
+}
+
+export async function refreshSharedTrees(force = false): Promise<void> {
+  if (!account || refreshingTrees || onWeb.size === 0) return;
+  refreshingTrees = true;
+  try {
+    if (isSharing()) await setServerLibraries(sharedLibraries());
+    for (const id of [...onWeb]) {
+      await publishTreeFromDisk(id, force).catch((e) =>
+        console.error("publish tree failed", e)
+      );
+    }
+  } finally {
+    refreshingTrees = false;
+  }
+}
+
+export async function syncSharedLibrary(libraryId: string): Promise<void> {
+  if (!onWeb.has(libraryId)) return;
+  if (isSharing()) await setServerLibraries(sharedLibraries());
+  await publishTreeFromDisk(libraryId, true);
+}
+
+function runHeartbeatTick() {
+  if (!account || !tunnelUrl) return;
+  if (Date.now() - lastHeartbeatAt < HEARTBEAT_MIN_GAP_MS) return;
+  publishHost().catch((e) => console.error("host heartbeat failed", e));
+  refreshSharedTrees().catch((e) => console.error("tree refresh failed", e));
 }
 
 export async function enableSharing(owner: Account): Promise<string> {
+  if (tunnelUrl) return tunnelUrl;
   const status = await tunnelStatus();
   if (!status.installed) throw new Error("cloudflared is not installed");
   account = owner;
+  starting = true;
+  lastError = null;
+  changed();
 
   let url: string;
   try {
+    await ensureOnWebLoaded(owner);
     await startServer(sharedLibraries());
     url = await startTunnel();
     tunnelUrl = url;
     await publishHost();
+    setWebAccessDesired(true);
   } catch (e) {
-    await disableSharing();
+    await disableSharing({ preservePreference: true });
+    lastError = errorMessage(e);
+    changed();
     throw e;
   }
 
-  heartbeat = setInterval(() => {
-    publishHost().catch((e) => console.error("host heartbeat failed", e));
-  }, HEARTBEAT_MS);
+  starting = false;
+  lastError = null;
+  heartbeat = setInterval(runHeartbeatTick, HEARTBEAT_MS);
   changed();
-  for (const id of onWeb) {
-    publishTreeFromDisk(id).catch((e) => console.error("publish tree failed", e));
-  }
+  refreshSharedTrees(true).catch((e) => console.error("publish tree failed", e));
   return url;
 }
 
-export async function disableSharing(): Promise<void> {
+export async function disableSharing(options?: { preservePreference?: boolean }): Promise<void> {
+  if (!options?.preservePreference) setWebAccessDesired(false);
   if (heartbeat) clearInterval(heartbeat);
   heartbeat = null;
+  lastHeartbeatAt = 0;
   const wasPublished = tunnelUrl !== null;
   tunnelUrl = null;
+  starting = false;
+  lastError = null;
   changed();
 
   const steps = [stopTunnel(), stopServer()];
@@ -179,48 +275,117 @@ export async function disableSharing(): Promise<void> {
 export async function setOnWeb(libraryId: string, value: boolean): Promise<void> {
   if (!account) throw new Error("Sign in to make folders available on the web");
   const root = Recents.pathFor(libraryId);
-  if (root) await upsertLibrary(libraryId, folderName(root));
   const supabase = await getSupabase();
-  await requireOk(
-    supabase.from("libraries").update({ on_web: value, updated_at: now() }).eq("id", libraryId)
-  );
+  const timestamp = now();
+  if (root) {
+    const name = folderName(root);
+    await requireOk(
+      supabase.from("libraries").upsert({
+        id: libraryId,
+        owner_id: account.userId,
+        name,
+        on_web: value,
+        last_opened_at: timestamp,
+        updated_at: timestamp,
+      })
+    );
+    rememberLibrary(libraryId, name);
+  } else {
+    await requireOk(
+      supabase.from("libraries").update({ on_web: value, updated_at: timestamp }).eq("id", libraryId)
+    );
+  }
+
   onWeb = withMember(onWeb, libraryId, value);
   changed();
 
   if (isSharing()) await setServerLibraries(sharedLibraries());
-  if (value) await publishTreeFromDisk(libraryId);
-  else await deleteTree(libraryId);
+  if (value) await publishTreeFromDisk(libraryId, true);
+  else {
+    lastPublishedTree.delete(libraryId);
+    await deleteTree(libraryId);
+  }
+}
+
+async function handleTrayToggleWeb() {
+  if (starting || !account) return;
+  if (isSharing()) {
+    await disableSharing();
+    return;
+  }
+  try {
+    const status = await tunnelStatus();
+    if (status.installed) {
+      await enableSharing(account);
+      return;
+    }
+    await showMainWindow();
+    for (const listener of installRequestListeners) listener(status.downloadBytes);
+  } catch (e) {
+    lastError = errorMessage(e);
+    changed();
+  }
 }
 
 async function applyAccount(next: Account | null) {
   if (!next) {
     if (isSharing()) await disableSharing();
+    else setWebAccessDesired(false);
     account = null;
     onWeb = new Set();
+    onWebLoadedFor = null;
+    lastError = null;
+    lastPublishedTree.clear();
     changed();
     return;
   }
   account = next;
   changed();
   onWeb = await loadOnWeb(next);
+  onWebLoadedFor = next.userId;
   changed();
+
+  if (isSharing()) {
+    await setServerLibraries(sharedLibraries());
+    void refreshSharedTrees();
+    return;
+  }
+
+  if (getWebAccessDesired()) {
+    const status = await tunnelStatus().catch(() => null);
+    if (status?.installed && account?.userId === next.userId && !isSharing() && !starting) {
+      enableSharing(next).catch((e) => console.error("auto-resume web access failed", e));
+    }
+  }
 }
 
 export function trackAccount(): () => void {
   if (!isTauri || !supabaseConfigured) return () => {};
   const report = (e: unknown) => console.error("sharing state failed", e);
+  syncTray();
   currentAccount().then(applyAccount).catch(report);
   const unsubscribe = onAccountChange((next) => {
     applyAccount(next).catch(report);
   });
-  // Best effort: the webview may be gone before the request completes. A row
-  // that survives goes stale after 180 s and the web treats the PC as offline.
-  const onUnload = () => {
-    void disableSharing();
+  const unlistenTray = onTrayToggleWeb(() => {
+    handleTrayToggleWeb().catch(report);
+  });
+  const unlistenHeartbeat = onSharingHeartbeatTick(() => {
+    runHeartbeatTick();
+  });
+  const onFocus = () => {
+    if (isSharing()) refreshSharedTrees().catch(report);
   };
+  const onUnload = () => {
+    void disableSharing({ preservePreference: true });
+  };
+  window.addEventListener("focus", onFocus);
   window.addEventListener("beforeunload", onUnload);
   return () => {
     unsubscribe();
+    void unlistenTray.then((fn) => fn());
+    void unlistenHeartbeat.then((fn) => fn());
+    window.removeEventListener("focus", onFocus);
     window.removeEventListener("beforeunload", onUnload);
   };
 }

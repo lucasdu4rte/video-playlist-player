@@ -1,12 +1,13 @@
 mod media;
 mod server;
+mod tray;
 
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::Manager;
+use tauri::{Emitter, Manager};
 
 mod tunnel;
 
@@ -152,6 +153,21 @@ pub fn run() {
         .plugin(tauri_plugin_opener::init())
         .manage(server::ServerState::default())
         .manage(tunnel::TunnelState::default())
+        .manage(tray::TrayState::default())
+        .setup(|app| {
+            tray::setup(app)?;
+            Ok(())
+        })
+        .on_window_event(|window, event| {
+            if let tauri::WindowEvent::CloseRequested { api, .. } = event {
+                let state = window.app_handle().state::<tray::TrayState>();
+                if !state.is_quitting() {
+                    api.prevent_close();
+                    let _ = window.hide();
+                    let _ = window.app_handle().emit("app:window-hidden", ());
+                }
+            }
+        })
         .invoke_handler(tauri::generate_handler![
             scan_folder,
             path_exists,
@@ -164,13 +180,31 @@ pub fn run() {
             tunnel::tunnel_install,
             tunnel::tunnel_start,
             tunnel::tunnel_stop,
+            tray::tray_set_state,
+            tray::show_main_window_cmd,
+            tray::app_quit,
         ])
         .register_asynchronous_uri_scheme_protocol("stream", media::protocol)
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
-        .run(|app, event| {
-            if let tauri::RunEvent::Exit = event {
+        .run(|app, event| match event {
+            #[cfg(target_os = "macos")]
+            tauri::RunEvent::Reopen {
+                has_visible_windows: false,
+                ..
+            } => {
+                tray::show_main_window(app);
+            }
+            tauri::RunEvent::ExitRequested { api, code, .. } => {
+                let state = app.state::<tray::TrayState>();
+                if code.is_none() && !state.is_quitting() {
+                    api.prevent_exit();
+                    tray::request_quit(app);
+                }
+            }
+            tauri::RunEvent::Exit => {
                 tunnel::shutdown(app);
             }
+            _ => {}
         });
 }
