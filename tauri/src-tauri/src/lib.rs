@@ -161,7 +161,7 @@ pub fn run() {
         .on_window_event(|window, event| {
             if let tauri::WindowEvent::CloseRequested { api, .. } = event {
                 let state = window.app_handle().state::<tray::TrayState>();
-                if !state.is_quitting() {
+                if state.should_hide_on_close() {
                     api.prevent_close();
                     let _ = window.hide();
                     let _ = window.app_handle().emit("app:window-hidden", ());

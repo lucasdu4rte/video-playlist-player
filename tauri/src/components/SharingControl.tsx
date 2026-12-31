@@ -18,6 +18,7 @@ import { installTunnel, tunnelStatus } from "@/lib/platform";
 import {
   disableSharing,
   enableSharing,
+  errorMessage,
   isSharing,
   isSharingStarting,
   onNeedsTunnelInstall,
@@ -44,12 +45,6 @@ type Phase =
 
 function megabytes(bytes: number) {
   return `${Math.round(bytes / 1_000_000)} MB`;
-}
-
-function errorMessage(e: unknown) {
-  if (typeof e === "string") return e;
-  if (e && typeof e === "object" && "message" in e) return String(e.message);
-  return "Something went wrong";
 }
 
 function resolvePhase(

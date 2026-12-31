@@ -2,13 +2,14 @@ mod install;
 
 use std::io::{BufRead, BufReader};
 use std::process::{Child, ChildStderr, Stdio};
+use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::mpsc::{self, RecvTimeoutError, Sender};
 use std::sync::Mutex;
 use std::thread;
 use std::time::Duration;
 
 use serde::Serialize;
-use tauri::{AppHandle, Manager};
+use tauri::{AppHandle, Emitter, Manager};
 
 const ORIGIN: &str = "http://127.0.0.1:8787";
 const URL_TIMEOUT: Duration = Duration::from_secs(30);
@@ -17,7 +18,10 @@ const QUICK_TUNNEL_SUFFIX: &str = ".trycloudflare.com";
 const QUICK_TUNNEL_API: &str = "api.trycloudflare.com";
 
 #[derive(Default)]
-pub struct TunnelState(Mutex<Option<Child>>);
+pub struct TunnelState {
+    child: Mutex<Option<Child>>,
+    generation: AtomicU64,
+}
 
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
@@ -50,7 +54,8 @@ pub async fn tunnel_install(app: AppHandle) -> Result<(), String> {
 pub fn tunnel_start(app: AppHandle) -> Result<String, String> {
     let (binary, _) = install::locate(&app).ok_or("cloudflared is not installed")?;
     let state = app.state::<TunnelState>();
-    let mut running = state.0.lock().map_err(|_| "tunnel state is unavailable")?;
+    let mut running = state.child.lock().map_err(|_| "tunnel state is unavailable")?;
+    let generation = state.generation.fetch_add(1, Ordering::SeqCst) + 1;
     if let Some(previous) = running.take() {
         stop_child(previous);
     }
@@ -64,7 +69,8 @@ pub fn tunnel_start(app: AppHandle) -> Result<String, String> {
         .map_err(|e| format!("could not start cloudflared: {e}"))?;
     let stderr = child.stderr.take().ok_or("cloudflared has no stderr pipe")?;
     let (url_tx, url_rx) = mpsc::channel();
-    thread::spawn(move || forward_tunnel_url(stderr, url_tx));
+    let watch_app = app.clone();
+    thread::spawn(move || forward_tunnel_url(stderr, url_tx, watch_app, generation));
 
     match url_rx.recv_timeout(URL_TIMEOUT) {
         Ok(url) => {
@@ -72,10 +78,12 @@ pub fn tunnel_start(app: AppHandle) -> Result<String, String> {
             Ok(url)
         }
         Err(RecvTimeoutError::Timeout) => {
+            state.generation.fetch_add(1, Ordering::SeqCst);
             stop_child(child);
             Err("cloudflared did not report a tunnel URL within 30 seconds".into())
         }
         Err(RecvTimeoutError::Disconnected) => {
+            state.generation.fetch_add(1, Ordering::SeqCst);
             stop_child(child);
             Err("cloudflared exited before reporting a tunnel URL".into())
         }
@@ -89,7 +97,8 @@ pub fn tunnel_stop(app: AppHandle) {
 
 pub fn shutdown(app: &AppHandle) {
     let state = app.state::<TunnelState>();
-    let Ok(mut running) = state.0.lock() else {
+    state.generation.fetch_add(1, Ordering::SeqCst);
+    let Ok(mut running) = state.child.lock() else {
         return;
     };
     if let Some(child) = running.take() {
@@ -98,12 +107,27 @@ pub fn shutdown(app: &AppHandle) {
 }
 
 // Keeps reading after the URL arrives: cloudflared logs to stderr for its
-// whole life, and a full, undrained pipe would block it.
-fn forward_tunnel_url(stderr: ChildStderr, url_tx: Sender<String>) {
+// whole life, and a full, undrained pipe would block it. If EOF arrives while
+// this generation is still active, cloudflared died unexpectedly.
+fn forward_tunnel_url(
+    stderr: ChildStderr,
+    url_tx: Sender<String>,
+    app: AppHandle,
+    generation: u64,
+) {
+    let mut announced = false;
     for line in BufReader::new(stderr).lines().map_while(Result::ok) {
         if let Some(url) = parse_tunnel_url(&line) {
+            announced = true;
             let _ = url_tx.send(url);
         }
+    }
+    if !announced {
+        return;
+    }
+    let state = app.state::<TunnelState>();
+    if state.generation.load(Ordering::SeqCst) == generation {
+        let _ = app.emit("tunnel:exited", ());
     }
 }
 

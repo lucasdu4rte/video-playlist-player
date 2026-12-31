@@ -223,13 +223,9 @@ async function registerLibrary(libraryId: string, name: string): Promise<void> {
     updated_at: now,
   });
   if (error) throw error;
-  if (!remoteLibraries.some(({ id }) => id === libraryId))
-    remoteLibraries = [...remoteLibraries, { id: libraryId, name }];
   // Re-pushing unchanged values is harmless (SQL LWW ignores them), so this
   // always marks the library dirty rather than only on its first registration.
-  const root = Recents.pathFor(libraryId);
-  if (root !== null) markLibraryDirty(root);
-  schedulePush();
+  rememberLibrary(libraryId, name);
 }
 
 export function rememberLibrary(libraryId: string, name: string): void {

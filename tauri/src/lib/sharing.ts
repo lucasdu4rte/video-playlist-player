@@ -5,6 +5,7 @@ import {
   isTauri,
   onSharingHeartbeatTick,
   onTrayToggleWeb,
+  onTunnelExited,
   pathExists,
   scanFolder,
   setServerLibraries,
@@ -32,6 +33,9 @@ let onWeb: ReadonlySet<string> = new Set();
 let onWebLoadedFor: string | null = null;
 let tunnelUrl: string | null = null;
 let starting = false;
+let pendingStart: Promise<string> | null = null;
+let sharingGeneration = 0;
+let accountGeneration = 0;
 let lastError: string | null = null;
 let heartbeat: ReturnType<typeof setInterval> | null = null;
 let lastHeartbeatAt = 0;
@@ -88,14 +92,14 @@ export function sharingError(): string | null {
   return lastError;
 }
 
-function now() {
-  return new Date().toISOString();
-}
-
-function errorMessage(e: unknown): string {
+export function errorMessage(e: unknown): string {
   if (typeof e === "string") return e;
   if (e && typeof e === "object" && "message" in e) return String(e.message);
   return "Something went wrong";
+}
+
+function now() {
+  return new Date().toISOString();
 }
 
 function folderName(root: string) {
@@ -112,7 +116,8 @@ function withMember(set: ReadonlySet<string>, id: string, member: boolean): Read
 function sharedLibraries(): { id: string; root: string }[] {
   return [...onWeb].flatMap((id) => {
     const root = Recents.pathFor(id);
-    return root ? [{ id, root }] : [];
+    if (!root || !Recents.hasPath(root)) return [];
+    return [{ id, root }];
   });
 }
 
@@ -158,14 +163,16 @@ async function loadOnWeb(owner: Account): Promise<ReadonlySet<string>> {
 
 async function ensureOnWebLoaded(owner: Account): Promise<void> {
   if (onWebLoadedFor === owner.userId) return;
-  onWeb = await loadOnWeb(owner);
+  const loaded = await loadOnWeb(owner);
+  if (account?.userId !== owner.userId) return;
+  onWeb = loaded;
   onWebLoadedFor = owner.userId;
   changed();
 }
 
 async function publishTreeFromDisk(libraryId: string, force = false) {
   const root = Recents.pathFor(libraryId);
-  if (!root || !(await pathExists(root))) return;
+  if (!root || !Recents.hasPath(root) || !(await pathExists(root))) return;
   await publishTree(libraryId, await scanFolder(root), root, force);
 }
 
@@ -221,51 +228,90 @@ function runHeartbeatTick() {
   refreshSharedTrees().catch((e) => console.error("tree refresh failed", e));
 }
 
-export async function enableSharing(owner: Account): Promise<string> {
-  if (tunnelUrl) return tunnelUrl;
-  const status = await tunnelStatus();
-  if (!status.installed) throw new Error("cloudflared is not installed");
-  account = owner;
-  starting = true;
-  lastError = null;
-  changed();
+async function startSharingInternal(owner: Account, gen: number): Promise<string> {
+  const cancelled = () => gen !== sharingGeneration || account?.userId !== owner.userId;
 
-  let url: string;
   try {
+    const status = await tunnelStatus();
+    if (cancelled()) throw new Error("Web access start cancelled");
+    if (!status.installed) throw new Error("cloudflared is not installed");
+
     await ensureOnWebLoaded(owner);
+    if (cancelled()) throw new Error("Web access start cancelled");
+
     await startServer(sharedLibraries());
-    url = await startTunnel();
+    if (cancelled()) {
+      await stopServer().catch(() => {});
+      throw new Error("Web access start cancelled");
+    }
+
+    const url = await startTunnel();
+    if (cancelled()) {
+      await Promise.allSettled([stopTunnel(), stopServer()]);
+      throw new Error("Web access start cancelled");
+    }
+
     tunnelUrl = url;
     await publishHost();
+    if (cancelled()) {
+      tunnelUrl = null;
+      await Promise.allSettled([stopTunnel(), stopServer(), deleteHost(owner.userId)]);
+      throw new Error("Web access start cancelled");
+    }
+
     setWebAccessDesired(true);
+    starting = false;
+    lastError = null;
+    if (heartbeat) clearInterval(heartbeat);
+    heartbeat = setInterval(runHeartbeatTick, HEARTBEAT_MS);
+    changed();
+    refreshSharedTrees(true).catch((e) => console.error("publish tree failed", e));
+    return url;
   } catch (e) {
+    if (cancelled()) {
+      starting = false;
+      changed();
+      throw e;
+    }
     await disableSharing({ preservePreference: true });
     lastError = errorMessage(e);
     changed();
     throw e;
+  } finally {
+    if (gen === sharingGeneration) pendingStart = null;
   }
+}
 
-  starting = false;
+export function enableSharing(owner: Account): Promise<string> {
+  if (tunnelUrl) return Promise.resolve(tunnelUrl);
+  if (pendingStart) return pendingStart;
+
+  account = owner;
+  const gen = ++sharingGeneration;
+  starting = true;
   lastError = null;
-  heartbeat = setInterval(runHeartbeatTick, HEARTBEAT_MS);
   changed();
-  refreshSharedTrees(true).catch((e) => console.error("publish tree failed", e));
-  return url;
+
+  pendingStart = startSharingInternal(owner, gen);
+  return pendingStart;
 }
 
 export async function disableSharing(options?: { preservePreference?: boolean }): Promise<void> {
+  sharingGeneration++;
+  pendingStart = null;
   if (!options?.preservePreference) setWebAccessDesired(false);
   if (heartbeat) clearInterval(heartbeat);
   heartbeat = null;
   lastHeartbeatAt = 0;
   const wasPublished = tunnelUrl !== null;
+  const ownerId = account?.userId ?? null;
   tunnelUrl = null;
   starting = false;
   lastError = null;
   changed();
 
-  const steps = [stopTunnel(), stopServer()];
-  if (wasPublished && account) steps.push(deleteHost(account.userId));
+  const steps: Promise<unknown>[] = [stopTunnel(), stopServer()];
+  if (wasPublished && ownerId) steps.push(deleteHost(ownerId));
   const results = await Promise.allSettled(steps);
   for (const result of results) {
     if (result.status === "rejected") console.error("disable sharing step failed", result.reason);
@@ -277,7 +323,7 @@ export async function setOnWeb(libraryId: string, value: boolean): Promise<void>
   const root = Recents.pathFor(libraryId);
   const supabase = await getSupabase();
   const timestamp = now();
-  if (root) {
+  if (root && Recents.hasPath(root)) {
     const name = folderName(root);
     await requireOk(
       supabase.from("libraries").upsert({
@@ -327,9 +373,17 @@ async function handleTrayToggleWeb() {
   }
 }
 
+async function handleTunnelExited() {
+  if (!tunnelUrl) return;
+  await disableSharing({ preservePreference: true });
+  lastError = "Cloudflare tunnel stopped unexpectedly";
+  changed();
+}
+
 async function applyAccount(next: Account | null) {
+  const gen = ++accountGeneration;
   if (!next) {
-    if (isSharing()) await disableSharing();
+    if (isSharing() || starting) await disableSharing();
     else setWebAccessDesired(false);
     account = null;
     onWeb = new Set();
@@ -341,7 +395,10 @@ async function applyAccount(next: Account | null) {
   }
   account = next;
   changed();
-  onWeb = await loadOnWeb(next);
+
+  const loaded = await loadOnWeb(next);
+  if (gen !== accountGeneration || account?.userId !== next.userId) return;
+  onWeb = loaded;
   onWebLoadedFor = next.userId;
   changed();
 
@@ -350,13 +407,11 @@ async function applyAccount(next: Account | null) {
     void refreshSharedTrees();
     return;
   }
+  if (!getWebAccessDesired() || starting) return;
 
-  if (getWebAccessDesired()) {
-    const status = await tunnelStatus().catch(() => null);
-    if (status?.installed && account?.userId === next.userId && !isSharing() && !starting) {
-      enableSharing(next).catch((e) => console.error("auto-resume web access failed", e));
-    }
-  }
+  const status = await tunnelStatus().catch(() => null);
+  if (gen !== accountGeneration || !status?.installed || account?.userId !== next.userId) return;
+  enableSharing(next).catch((e) => console.error("auto-resume web access failed", e));
 }
 
 export function trackAccount(): () => void {
@@ -373,6 +428,9 @@ export function trackAccount(): () => void {
   const unlistenHeartbeat = onSharingHeartbeatTick(() => {
     runHeartbeatTick();
   });
+  const unlistenTunnelExit = onTunnelExited(() => {
+    handleTunnelExited().catch(report);
+  });
   const onFocus = () => {
     if (isSharing()) refreshSharedTrees().catch(report);
   };
@@ -385,6 +443,7 @@ export function trackAccount(): () => void {
     unsubscribe();
     void unlistenTray.then((fn) => fn());
     void unlistenHeartbeat.then((fn) => fn());
+    void unlistenTunnelExit.then((fn) => fn());
     window.removeEventListener("focus", onFocus);
     window.removeEventListener("beforeunload", onUnload);
   };
