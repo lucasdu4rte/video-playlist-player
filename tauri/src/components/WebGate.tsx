@@ -1,28 +1,11 @@
-import { useEffect, useState, type ReactNode } from "react";
+import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppLogo } from "@/components/AppLogo";
 import { Button } from "@/components/ui/button";
 import { SignInScreen } from "@/components/SignInScreen";
 import { currentAccount, onAccountChange, signOut, type Account } from "@/lib/auth";
 import { startSync } from "@/lib/sync";
 import { isAllowed } from "@/lib/webAuth";
-
-type Gate =
-  | { kind: "checking" }
-  | { kind: "signedOut" }
-  | { kind: "unreachable" }
-  | { kind: "notInvited"; account: Account }
-  | { kind: "ready"; account: Account };
-
-async function gateFor(account: Account | null): Promise<Gate> {
-  if (!account) return { kind: "signedOut" };
-  try {
-    const allowed = await isAllowed();
-    return allowed ? { kind: "ready", account } : { kind: "notInvited", account };
-  } catch (error) {
-    console.error("is_allowed failed", error);
-    return { kind: "unreachable" };
-  }
-}
+import { resolveWebGate, type GateState } from "@/lib/webGate";
 
 function dropAuthParams() {
   const url = new URL(window.location.href);
@@ -31,27 +14,80 @@ function dropAuthParams() {
 }
 
 export function WebGate({ children }: { children: ReactNode }) {
-  const [gate, setGate] = useState<Gate>({ kind: "checking" });
+  const [gate, setGate] = useState<GateState>({ kind: "checking" });
+  const gateRef = useRef<GateState>(gate);
+  gateRef.current = gate;
+  const checkSeqRef = useRef(0);
+  const aliveRef = useRef(true);
+
+  const runCheck = useCallback(async (knownAccount?: Account | null) => {
+    if (
+      knownAccount &&
+      gateRef.current.kind === "ready" &&
+      gateRef.current.account.userId === knownAccount.userId
+    ) {
+      return;
+    }
+
+    const seq = ++checkSeqRef.current;
+    const isCancelled = () => !aliveRef.current || seq !== checkSeqRef.current;
+
+    if (knownAccount === null) {
+      setGate({ kind: "signedOut" });
+      return;
+    }
+
+    if (gateRef.current.kind === "unreachable") {
+      setGate({ kind: "checking" });
+    }
+
+    const next = await resolveWebGate({
+      loadAccount: currentAccount,
+      checkAllowed: isAllowed,
+      isCancelled,
+    });
+    if (isCancelled()) return;
+
+    if (
+      next.kind === "unreachable" &&
+      gateRef.current.kind === "ready"
+    ) {
+      return;
+    }
+
+    if (next.kind === "ready" || next.kind === "notInvited") {
+      dropAuthParams();
+    }
+    setGate(next);
+  }, []);
 
   useEffect(() => {
-    let alive = true;
-    let latest = 0;
-    const settle = async (account: Account | null) => {
-      const seq = ++latest;
-      const next = await gateFor(account);
-      if (!alive || seq !== latest) return;
-      if (account) dropAuthParams();
-      setGate(next);
-    };
-    currentAccount().then(settle, () => {
-      if (alive) setGate({ kind: "unreachable" });
+    aliveRef.current = true;
+    void runCheck();
+
+    const unsubscribe = onAccountChange((account) => {
+      void runCheck(account);
     });
-    const unsubscribe = onAccountChange((account) => void settle(account));
-    return () => {
-      alive = false;
-      unsubscribe();
+
+    const recoverIfNeeded = () => {
+      if (document.visibilityState === "hidden") return;
+      if (gateRef.current.kind !== "unreachable") return;
+      void runCheck();
     };
-  }, []);
+
+    document.addEventListener("visibilitychange", recoverIfNeeded);
+    window.addEventListener("pageshow", recoverIfNeeded);
+    window.addEventListener("online", recoverIfNeeded);
+
+    return () => {
+      aliveRef.current = false;
+      checkSeqRef.current++;
+      unsubscribe();
+      document.removeEventListener("visibilitychange", recoverIfNeeded);
+      window.removeEventListener("pageshow", recoverIfNeeded);
+      window.removeEventListener("online", recoverIfNeeded);
+    };
+  }, [runCheck]);
 
   const userId = gate.kind === "ready" ? gate.account.userId : null;
   const email = gate.kind === "ready" ? gate.account.email : null;
@@ -68,7 +104,7 @@ export function WebGate({ children }: { children: ReactNode }) {
       <GateMessage
         title="Couldn't connect"
         body="Check your internet and try again."
-        action={<Button onClick={() => window.location.reload()}>Try again</Button>}
+        action={<Button onClick={() => void runCheck()}>Try again</Button>}
       />
     );
   }
