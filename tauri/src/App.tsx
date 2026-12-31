@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   mode,
   scanFolder,
@@ -37,7 +38,9 @@ import {
   videosInOrder,
 } from "@/lib/tree";
 import { AppHeader } from "@/components/AppHeader";
+import { DropOverlay } from "@/components/DropOverlay";
 import { Home } from "@/components/Home";
+import { EASE_OUT } from "@/lib/motion";
 import { Sidebar } from "@/components/Sidebar";
 import { PlayerArea } from "@/components/PlayerArea";
 import { NotesPanel } from "@/components/NotesPanel";
@@ -773,14 +776,17 @@ export default function App() {
                     onDuration={stableDuration}
                     onAudioTracksChange={handleAudioTracksChange}
                   />
-                  {pendingWatched && (
-                    <WatchedBanner
-                      video={pendingWatched}
-                      hasNext={hasNext}
-                      onSkip={() => skipPendingToNext(pendingWatched)}
-                      onRestart={() => restartFromBeginning(pendingWatched)}
-                    />
-                  )}
+                  <AnimatePresence mode="wait">
+                    {pendingWatched && (
+                      <WatchedBanner
+                        key={pendingWatched.path}
+                        video={pendingWatched}
+                        hasNext={hasNext}
+                        onSkip={() => skipPendingToNext(pendingWatched)}
+                        onRestart={() => restartFromBeginning(pendingWatched)}
+                      />
+                    )}
+                  </AnimatePresence>
                 </>
               )}
             </PlayerArea>
@@ -816,24 +822,37 @@ export default function App() {
             />
           )}
 
-          {showingNotes && currentVideo && (
-            <div className="absolute inset-0 z-30 flex justify-end bg-black/40">
-              <button
-                type="button"
-                aria-label="Close notes"
-                className="min-w-0 flex-1"
-                onClick={() => setShowingNotes(false)}
-              />
-              <div className="h-full w-[min(100%,22rem)] shadow-2xl">
-                <NotesPanel
-                  key={remoteRevision}
-                  video={currentVideo}
-                  onNotesChange={() => setNoted(new Set(Notes.paths()))}
-                  onClose={() => setShowingNotes(false)}
+          <AnimatePresence>
+            {showingNotes && currentVideo && (
+              <motion.div
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0, pointerEvents: "none" }}
+                transition={{ duration: 0.18, ease: EASE_OUT }}
+                className="absolute inset-0 z-30 flex justify-end bg-black/40"
+              >
+                <button
+                  type="button"
+                  aria-label="Close notes"
+                  className="min-w-0 flex-1"
+                  onClick={() => setShowingNotes(false)}
                 />
-              </div>
-            </div>
-          )}
+                <motion.div
+                  initial={{ x: "100%" }}
+                  animate={{ x: 0, transition: { type: "spring", stiffness: 400, damping: 36 } }}
+                  exit={{ x: "100%", transition: { duration: 0.18, ease: EASE_OUT } }}
+                  className="h-full w-[min(100%,22rem)] shadow-2xl"
+                >
+                  <NotesPanel
+                    key={remoteRevision}
+                    video={currentVideo}
+                    onNotesChange={() => setNoted(new Set(Notes.paths()))}
+                    onClose={() => setShowingNotes(false)}
+                  />
+                </motion.div>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </div>
       ) : (
         <div className="flex min-h-0 flex-1">
@@ -928,14 +947,17 @@ export default function App() {
                       onDuration={stableDuration}
                       onAudioTracksChange={handleAudioTracksChange}
                     />
-                    {pendingWatched && (
-                      <WatchedBanner
-                        video={pendingWatched}
-                        hasNext={hasNext}
-                        onSkip={() => skipPendingToNext(pendingWatched)}
-                        onRestart={() => restartFromBeginning(pendingWatched)}
-                      />
-                    )}
+                    <AnimatePresence mode="wait">
+                      {pendingWatched && (
+                        <WatchedBanner
+                          key={pendingWatched.path}
+                          video={pendingWatched}
+                          hasNext={hasNext}
+                          onSkip={() => skipPendingToNext(pendingWatched)}
+                          onRestart={() => restartFromBeginning(pendingWatched)}
+                        />
+                      )}
+                    </AnimatePresence>
                   </>
                 )}
               </PlayerArea>
@@ -955,9 +977,7 @@ export default function App() {
         </div>
       )}
 
-      {dropping && hasOpenedFolder && (
-        <div className="pointer-events-none fixed inset-2 z-40 rounded-xl border-2 border-dashed border-primary" />
-      )}
+      <DropOverlay visible={dropping && hasOpenedFolder} />
 
       <ShortcutsDialog open={showShortcuts} onOpenChange={setShowShortcuts} />
       <SettingsDialog
@@ -970,7 +990,6 @@ export default function App() {
       />
       <SignInDialog open={signingIn} onOpenChange={setSigningIn} />
       <LinkLibraryDialog
-        key={linkRequest?.path ?? "none"}
         request={linkRequest}
         onClose={(done) => setLinkRequest((current) => (current === done ? null : current))}
       />

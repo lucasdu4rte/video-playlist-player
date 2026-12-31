@@ -1,6 +1,6 @@
 import * as React from "react"
 import { cva, type VariantProps } from "class-variance-authority"
-import { Toggle as TogglePrimitive } from "radix-ui"
+import { Toggle as TogglePrimitive } from "@animate-ui/react/primitives/radix-ui"
 
 import { cn } from "@/lib/utils"
 

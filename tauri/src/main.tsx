@@ -1,5 +1,7 @@
 import { StrictMode } from "react";
 import { createRoot } from "react-dom/client";
+import { MotionConfig } from "motion/react";
+import { AnimateUIProvider } from "@animate-ui/react/provider";
 import "./index.css";
 import App from "./App";
 import { TooltipProvider } from "@/components/ui/tooltip";
@@ -14,14 +16,18 @@ mq.addEventListener("change", applyTheme);
 
 createRoot(document.getElementById("root")!).render(
   <StrictMode>
-    <TooltipProvider delayDuration={300}>
-      {mode === "web" ? (
-        <WebGate>
-          <App />
-        </WebGate>
-      ) : (
-        <App />
-      )}
-    </TooltipProvider>
+    <MotionConfig reducedMotion="user">
+      <AnimateUIProvider reducedMotion="user">
+        <TooltipProvider delayDuration={300}>
+          {mode === "web" ? (
+            <WebGate>
+              <App />
+            </WebGate>
+          ) : (
+            <App />
+          )}
+        </TooltipProvider>
+      </AnimateUIProvider>
+    </MotionConfig>
   </StrictMode>
 );

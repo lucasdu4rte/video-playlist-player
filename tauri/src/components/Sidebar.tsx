@@ -1,4 +1,5 @@
 import type { Ref } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   Folder,
   FolderOpen,
@@ -21,6 +22,7 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
+import { COLLAPSE_TRANSITION, EASE_OUT } from "@/lib/motion";
 import { mode, revealInFinder, type FileNode } from "@/lib/platform";
 import { countVideos, subtreeHasUnwatched } from "@/lib/tree";
 import { cn } from "@/lib/utils";
@@ -130,11 +132,11 @@ export function Sidebar(props: Props) {
           </div>
         </div>
       ) : (
-        <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
+        <motion.div layoutScroll className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
           {props.roots.map((node) => (
             <Row key={node.path} node={node} depth={0} {...props} />
           ))}
-        </div>
+        </motion.div>
       )}
 
       <div className="mt-2 flex items-center gap-2 border-t px-1.5 pt-4 text-[11px] text-muted-foreground">
@@ -177,13 +179,23 @@ function Row({ node, depth, ...props }: Props & { node: FileNode; depth: number 
             {countVideos(node)}
           </small>
         </button>
-        {open && children.length > 0 && (
-          <div className="ml-3.5 border-l pl-2">
-            {children.map((c) => (
-              <Row key={c.path} node={c} depth={depth + 1} {...props} />
-            ))}
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {open && children.length > 0 && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={COLLAPSE_TRANSITION}
+              className="overflow-hidden"
+            >
+              <div className="ml-3.5 border-l pl-2">
+                {children.map((c) => (
+                  <Row key={c.path} node={c} depth={depth + 1} {...props} />
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </>
     );
   }
@@ -197,19 +209,30 @@ function Row({ node, depth, ...props }: Props & { node: FileNode; depth: number 
         <button
           onClick={() => props.onPlay(node)}
           className={cn(
-            "flex w-full items-center gap-2 rounded-md p-2 text-left text-xs text-muted-foreground hover:bg-accent/60",
-            playing && "bg-primary-soft text-foreground hover:bg-primary-soft"
+            "relative flex w-full items-center gap-2 rounded-md p-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/60",
+            playing && "text-foreground hover:bg-transparent"
           )}
         >
-          <FileVideo2 className="size-[15px] shrink-0" />
-          <MiddleTruncate text={node.name} className={cn("flex-1", playing && "font-semibold")} />
+          <AnimatePresence initial={false}>
+            {playing && (
+              <motion.span
+                initial={{ opacity: 0, scale: 0.98 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.98 }}
+                transition={{ duration: 0.16, ease: EASE_OUT }}
+                className="pointer-events-none absolute inset-0 rounded-md bg-primary-soft"
+              />
+            )}
+          </AnimatePresence>
+          <FileVideo2 className="relative z-10 size-[15px] shrink-0" />
+          <MiddleTruncate text={node.name} className={cn("relative z-10 flex-1", playing && "font-semibold")} />
           {props.noted.has(node.path) && (
             <StickyNote
-              className="size-3.5 shrink-0 text-primary"
+              className="relative z-10 size-3.5 shrink-0 text-primary"
               aria-label="Has notes"
             />
           )}
-          {isWatched && <Check className="size-3.5 shrink-0 text-success" />}
+          {isWatched && <Check className="relative z-10 size-3.5 shrink-0 text-success" />}
         </button>
       </ContextMenuTrigger>
       <ContextMenuContent>
