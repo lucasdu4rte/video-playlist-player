@@ -274,6 +274,30 @@ do $$ begin
   end if;
 end $$;
 
+-- A session that signed in with a password is nobody, even for an allowlisted, confirmed guest or the owner.
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","email":"guest@example.com","role":"authenticated","amr":[{"method":"password","timestamp":1}]}';
+do $$ begin
+  if (select public.is_allowed()) then raise exception 'guest password session is allowed'; end if;
+  if (select count(*) from public.libraries) <> 0 then raise exception 'guest password session sees libraries'; end if;
+  if (select count(*) from public.hosts) <> 0 then raise exception 'guest password session sees the host'; end if;
+end $$;
+
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","email":"guest@example.com","role":"authenticated","amr":[{"method":"totp","timestamp":2},{"method":"password","timestamp":1}]}';
+do $$ begin
+  if (select public.is_allowed()) then raise exception 'guest password session with MFA is allowed'; end if;
+end $$;
+
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000a","email":"owner@example.com","role":"authenticated","amr":[{"method":"password","timestamp":1}]}';
+do $$ begin
+  if (select public.is_owner()) then raise exception 'owner password session is the owner'; end if;
+  if (select public.is_allowed()) then raise exception 'owner password session is allowed'; end if;
+end $$;
+
+set local request.jwt.claims = '{"sub":"00000000-0000-0000-0000-00000000000b","email":"guest@example.com","role":"authenticated","amr":[{"method":"otp","timestamp":1}]}';
+do $$ begin
+  if not (select public.is_allowed()) then raise exception 'guest OTP session is refused'; end if;
+end $$;
+
 -- Anonymous callers cannot run the sync functions at all.
 reset role;
 set local role anon;

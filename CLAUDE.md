@@ -59,6 +59,7 @@ Technical guide for working in this project. Focused on patterns, setup, and com
 - Pull uses the server-stamped `synced_at` as its cursor; `updated_at` (device clock) only orders writes
 - The owner is the single row in `public.app_owner`; guests are rows in `public.allowed_emails`. Both are edited from Studio (`http://127.0.0.1:54323`) or `psql`
 - `supabase-js` is imported only through `getSupabase()` in `src/lib/supabase.ts`
+- `is_owner()` and `is_allowed()` refuse a session whose `amr` has a `password` entry: the app only signs people in by email code or Google, so nobody legitimate has one. The PC server refuses the same tokens in `server/jwt.rs`
 - Guest access requires a confirmed email: `[auth.email] enable_confirmations = true` and `is_allowed()` matches `auth.users.email_confirmed_at`, never the JWT email claim
 - Pulls page by keyset through `pull_video_state` / `pull_notes`; in-flight push batches persist in `syncInFlight.v1` so a crash mid-push re-sends them
 
