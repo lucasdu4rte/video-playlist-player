@@ -3,6 +3,7 @@ import { Play, Pause, ChevronsRight, ChevronsLeft, CloudOff, FileX, FileWarning 
 import {
   MediaPlayer,
   MediaProvider,
+  Track,
   type MediaPlayerInstance,
 } from "@vidstack/react";
 import {
@@ -11,7 +12,12 @@ import {
 } from "@vidstack/react/player/layouts/default";
 import "@vidstack/react/player/styles/default/theme.css";
 import "@vidstack/react/player/styles/default/layouts/video.css";
-import { resolveMediaSrc } from "@/lib/platform";
+import {
+  mode,
+  resolveMedia,
+  type AudioTrackInfo,
+  type SubtitleTrack,
+} from "@/lib/platform";
 import { MediaUnavailableError, type MediaFailure } from "@/lib/host";
 import { Button } from "@/components/ui/button";
 
@@ -37,7 +43,7 @@ function mimeFor(path: string) {
 
 type Source =
   | { status: "resolving" }
-  | { status: "ready"; src: string }
+  | { status: "ready"; src: string; subtitles: SubtitleTrack[] }
   | { status: "failed"; reason: MediaFailure };
 
 function failureOf(error: unknown): MediaFailure {
@@ -66,6 +72,7 @@ const FAILURE_COPY = {
 
 type Props = {
   path: string;
+  audioTrack?: number;
   autoPlay: boolean;
   resumeSeconds: number;
   speed: number;
@@ -74,6 +81,7 @@ type Props = {
   onPlayingChange: (playing: boolean) => void;
   onSpeedChange: (speed: number) => void;
   onDuration: (seconds: number) => void;
+  onAudioTracksChange?: (tracks: AudioTrackInfo[], active: number) => void;
   ref?: Ref<PlayerHandle>;
 };
 
@@ -89,6 +97,7 @@ export type PlayerHandle = {
 // player carries no hand-written chrome CSS of its own.
 export function Player({
   path,
+  audioTrack,
   autoPlay,
   resumeSeconds,
   speed,
@@ -97,6 +106,7 @@ export function Player({
   onPlayingChange,
   onSpeedChange,
   onDuration,
+  onAudioTracksChange,
   ref,
 }: Props) {
   const playerRef = useRef<MediaPlayerInstance | null>(null);
@@ -104,15 +114,30 @@ export function Player({
   const flashIdRef = useRef(0);
   const startedRef = useRef(false);
   const resumedRef = useRef(false);
+  const pendingSeekRef = useRef<number | null>(null);
+  const prevPathRef = useRef(path);
+  const onAudioTracksChangeRef = useRef(onAudioTracksChange);
+  onAudioTracksChangeRef.current = onAudioTracksChange;
   const [source, setSource] = useState<Source>({ status: "resolving" });
   const [attempt, setAttempt] = useState(0);
 
   useEffect(() => {
     let cancelled = false;
+    if (prevPathRef.current === path && playerRef.current) {
+      const t = playerRef.current.currentTime;
+      if (Number.isFinite(t) && t > 0) pendingSeekRef.current = t;
+    } else {
+      prevPathRef.current = path;
+      pendingSeekRef.current = null;
+      resumedRef.current = false;
+    }
+
     setSource({ status: "resolving" });
-    resolveMediaSrc(path).then(
-      (src) => {
-        if (!cancelled) setSource({ status: "ready", src });
+    resolveMedia(path, audioTrack).then(
+      (resolved) => {
+        if (cancelled) return;
+        onAudioTracksChangeRef.current?.(resolved.audioTracks, resolved.activeAudio);
+        setSource({ status: "ready", src: resolved.src, subtitles: resolved.subtitles });
       },
       (error: unknown) => {
         if (!cancelled) setSource({ status: "failed", reason: failureOf(error) });
@@ -121,7 +146,7 @@ export function Player({
     return () => {
       cancelled = true;
     };
-  }, [path, attempt]);
+  }, [path, audioTrack, attempt]);
 
   const showFlash = (kind: FlashKind) =>
     setFlash({ kind, id: ++flashIdRef.current });
@@ -166,7 +191,7 @@ export function Player({
       </div>
     );
   }
-  const { src } = source;
+  const { src, subtitles } = source;
   const type = mimeFor(src) ?? mimeFor(path);
 
   // Anchored to the box's edges rather than sized at 100% of it: WebKit
@@ -178,6 +203,7 @@ export function Player({
         ref={playerRef}
         className="h-full w-full"
         src={type ? { src, type } : src}
+        crossOrigin={mode === "web" ? "anonymous" : undefined}
         autoPlay={autoPlay}
         playsInline
         preferNativeHLS
@@ -188,6 +214,12 @@ export function Player({
           if (!p) return;
           const total = p.state.duration;
           if (Number.isFinite(total) && total > 0) onDuration(total);
+          if (pendingSeekRef.current !== null) {
+            const target = pendingSeekRef.current;
+            pendingSeekRef.current = null;
+            p.currentTime = target;
+            return;
+          }
           // Resume once per mount, and only when we meant to start playing.
           if (autoPlay && resumeSeconds > 0 && !resumedRef.current) {
             resumedRef.current = true;
@@ -213,7 +245,18 @@ export function Player({
       >
         {/* Vidstack sizes the <video> by width at 16:9, so a short player crops it; filling the height lets object-fit letterbox instead.
             Needs !important: Vidstack's CSS is unlayered and beats any Tailwind utility regardless of specificity. */}
-        <MediaProvider className="[&_video]:h-full!" />
+        <MediaProvider className="[&_video]:h-full!">
+          {subtitles.map((track) => (
+            <Track
+              key={track.id}
+              src={track.src}
+              kind="subtitles"
+              label={track.label}
+              language={track.language ?? undefined}
+              type="vtt"
+            />
+          ))}
+        </MediaProvider>
         <DefaultVideoLayout
           icons={defaultLayoutIcons}
           smallLayoutWhen={({ width }) => width < 576}

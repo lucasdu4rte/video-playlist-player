@@ -5,8 +5,16 @@ import { getCurrentWebview } from "@tauri-apps/api/webview";
 import { listen, type UnlistenFn } from "@tauri-apps/api/event";
 import { SUPABASE_KEY, SUPABASE_URL } from "@/lib/supabase";
 import { parseWebPath } from "./libraryPath";
-import { MediaUnavailableError, signMediaUrl } from "./host";
+import {
+  MediaUnavailableError,
+  signMedia,
+  type AudioTrackInfo,
+  type ResolvedMedia,
+  type SubtitleTrack,
+} from "./host";
 import { loadWebTree } from "./webLibrary";
+
+export type { AudioTrackInfo, ResolvedMedia, SubtitleTrack };
 
 export type FileNode = {
   path: string;
@@ -77,15 +85,44 @@ export function pathExists(path: string): Promise<boolean> {
   return invoke("path_exists", { path });
 }
 
-export async function resolveMediaSrc(path: string): Promise<string> {
+type PreparedMediaNative = {
+  path: string;
+  audioTracks: AudioTrackInfo[];
+  activeAudio: number;
+  subtitles: {
+    id: string;
+    label: string;
+    language: string | null;
+    default: boolean;
+    path: string;
+  }[];
+};
+
+export async function resolveMedia(path: string, audioTrack?: number): Promise<ResolvedMedia> {
   if (mode === "tauri") {
-    const playable = await invoke<string>("prepare_media", { path });
-    return convertFileSrc(playable, "stream");
+    const prepared = await invoke<PreparedMediaNative>("prepare_media", {
+      path,
+      audioTrack: audioTrack ?? null,
+    });
+    return {
+      src: convertFileSrc(prepared.path, "stream"),
+      audioTracks: prepared.audioTracks ?? [],
+      activeAudio: prepared.activeAudio ?? 0,
+      subtitles: (prepared.subtitles ?? []).map((sub) => ({
+        id: sub.id,
+        label: sub.label,
+        language: sub.language,
+        default: sub.default,
+        src: convertFileSrc(sub.path, "stream"),
+      })),
+    };
   }
-  if (mode === "demo") return path;
+  if (mode === "demo") {
+    return { src: path, audioTracks: [], activeAudio: 0, subtitles: [] };
+  }
   const target = parseWebPath(path);
   if (!target) throw new MediaUnavailableError("missing");
-  return signMediaUrl(target.libraryId, target.relPath);
+  return signMedia(target.libraryId, target.relPath, audioTrack);
 }
 
 export async function pickFolder(): Promise<string | null> {
