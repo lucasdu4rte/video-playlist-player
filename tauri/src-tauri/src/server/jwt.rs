@@ -16,6 +16,16 @@ pub struct Claims {
     #[serde(default)]
     #[allow(dead_code, reason = "part of the shared contract; no route reads it yet")]
     pub email: String,
+    #[serde(default)]
+    amr: Vec<serde_json::Value>,
+}
+
+impl Claims {
+    fn signed_in_with_password(&self) -> bool {
+        self.amr
+            .iter()
+            .any(|entry| entry.get("method").and_then(|method| method.as_str()) == Some("password"))
+    }
 }
 
 #[derive(Debug)]
@@ -100,6 +110,11 @@ pub async fn verify_token(jwks: &JwksCache, token: &str) -> Result<Claims, AuthE
     validation.set_issuer(&[&jwks.issuer]);
     validation.set_audience(&[AUDIENCE]);
     let data = decode::<Claims>(token, &key, &validation).map_err(|_| AuthError::Invalid)?;
+    // Refused here and not left to the allowlist: its cache is per user, so it
+    // cannot tell a password session from the same user's own sign-in.
+    if data.claims.signed_in_with_password() {
+        return Err(AuthError::Invalid);
+    }
     Ok(data.claims)
 }
 
@@ -150,6 +165,35 @@ yDsSQpenA9wkU+VT8fnhBljfD+BmRiTlO4BFyyMChK5D9s6bmB4wVGXS
         let claims = verify_token(&cache_with_test_key(), &token).await.unwrap();
         assert_eq!(claims.sub, "user-1");
         assert_eq!(claims.email, "a@example.com");
+    }
+
+    fn claims_with_amr(amr: serde_json::Value) -> serde_json::Value {
+        json!({
+            "sub": "user-1", "aud": AUDIENCE,
+            "iss": format!("{SUPABASE_URL}/auth/v1"), "exp": in_one_hour(),
+            "amr": amr,
+        })
+    }
+
+    #[tokio::test]
+    async fn rejects_a_password_session() {
+        let token = token(claims_with_amr(json!([{ "method": "password", "timestamp": 1 }])));
+        assert!(verify_token(&cache_with_test_key(), &token).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn rejects_a_password_session_that_added_mfa() {
+        let token = token(claims_with_amr(json!([
+            { "method": "totp", "timestamp": 2 },
+            { "method": "password", "timestamp": 1 },
+        ])));
+        assert!(verify_token(&cache_with_test_key(), &token).await.is_err());
+    }
+
+    #[tokio::test]
+    async fn accepts_an_otp_session() {
+        let token = token(claims_with_amr(json!([{ "method": "otp", "timestamp": 1 }])));
+        assert!(verify_token(&cache_with_test_key(), &token).await.is_ok());
     }
 
     #[tokio::test]
