@@ -2,8 +2,20 @@ use std::path::Path;
 
 const KEPT_TAGS: [&str; 6] = ["<i>", "</i>", "<b>", "</b>", "<u>", "</u>"];
 
-// The player decodes entities once and then parses the result as HTML, so text
-// has to be encoded twice to stay text: `&amp;lt;` is what displays a `<`.
+const PLAIN_ENTITIES: [(&str, char); 7] = [
+    ("&amp;", '&'),
+    ("&lt;", '<'),
+    ("&gt;", '>'),
+    ("&quot;", '"'),
+    ("&nbsp;", '\u{a0}'),
+    ("&lrm;", '\u{200e}'),
+    ("&rlm;", '\u{200f}'),
+];
+
+// The player decodes a few entities and then parses the result as HTML, so a
+// `<` has to be encoded twice to stay text: `&amp;lt;` is what displays it.
+// Everything else goes out as the plain character where that is safe, because
+// native caption rendering (iPhone fullscreen) decodes only once.
 pub fn sanitize(vtt: &str) -> String {
     vtt.split_inclusive('\n').map(sanitize_line).collect()
 }
@@ -18,23 +30,46 @@ fn sanitize_line(line: &str) -> String {
     let mut rest = line;
     while let Some(open) = rest.find('<') {
         push_text(&mut out, &rest[..open]);
-        let Some(length) = rest[open..].find('>') else {
-            out.push_str("&amp;lt;");
-            rest = &rest[open + 1..];
-            continue;
+        let Some(close) = rest[open..].find('>').map(|offset| open + offset) else {
+            push_text(&mut out, &rest[open..]);
+            return out;
         };
-        let tag = &rest[open..=open + length];
+        let tag = &rest[open..=close];
         if KEPT_TAGS.contains(&tag) {
             out.push_str(tag);
         }
-        rest = &rest[open + length + 1..];
+        rest = &rest[close + 1..];
     }
     push_text(&mut out, rest);
     out
 }
 
 fn push_text(out: &mut String, text: &str) {
-    out.push_str(&text.replace('&', "&amp;"));
+    let mut rest = text;
+    while let Some(at) = rest.find(['&', '<']) {
+        out.push_str(&rest[..at]);
+        let (character, length) = leading_character(&rest[at..]);
+        push_character(out, character);
+        rest = &rest[at + length..];
+    }
+    out.push_str(rest);
+}
+
+fn leading_character(text: &str) -> (char, usize) {
+    let entity = PLAIN_ENTITIES.iter().find(|(name, _)| text.starts_with(name));
+    if let Some((name, character)) = entity {
+        return (*character, name.len());
+    }
+    let character = text.chars().next().unwrap_or_default();
+    (character, character.len_utf8())
+}
+
+fn push_character(out: &mut String, character: char) {
+    match character {
+        '&' => out.push_str("&amp;"),
+        '<' => out.push_str("&amp;lt;"),
+        other => out.push(other),
+    }
 }
 
 #[cfg(test)]
@@ -51,13 +86,31 @@ mod tests {
     fn entity_encoded_markup_stays_text() {
         assert_eq!(
             sanitize("&lt;img src=x onerror=alert(1)&gt;"),
-            "&amp;lt;img src=x onerror=alert(1)&amp;gt;"
+            "&amp;lt;img src=x onerror=alert(1)>"
         );
     }
 
     #[test]
-    fn escapes_every_ampersand() {
-        assert_eq!(sanitize("Tom & Jerry &amp; co"), "Tom &amp; Jerry &amp;amp; co");
+    fn an_ampersand_comes_out_encoded_once_however_it_was_written() {
+        assert_eq!(sanitize("Tom & Jerry &amp; co"), "Tom &amp; Jerry &amp; co");
+    }
+
+    #[test]
+    fn entities_that_are_safe_as_plain_characters_are_decoded() {
+        assert_eq!(
+            sanitize("&gt;&gt; a&nbsp;b &quot;c&quot;&lrm;&rlm;"),
+            ">> a\u{a0}b \"c\"\u{200e}\u{200f}"
+        );
+    }
+
+    #[test]
+    fn an_entity_is_decoded_only_once() {
+        assert_eq!(sanitize("&amp;lt;img&amp;gt;"), "&amp;lt;img&amp;gt;");
+    }
+
+    #[test]
+    fn numeric_references_stay_text() {
+        assert_eq!(sanitize("&#60;img&#x3c;"), "&amp;#60;img&amp;#x3c;");
     }
 
     #[test]
@@ -72,6 +125,7 @@ mod tests {
     #[test]
     fn an_unclosed_angle_bracket_becomes_text() {
         assert_eq!(sanitize("a < b"), "a &amp;lt; b");
+        assert_eq!(sanitize("a < b < c"), "a &amp;lt; b &amp;lt; c");
     }
 
     #[test]

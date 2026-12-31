@@ -603,7 +603,7 @@ mod tests {
         assert_eq!(response.status(), StatusCode::OK);
         let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
         let text = String::from_utf8(body.to_vec()).unwrap();
-        assert!(text.contains("&amp;lt;img src=x onerror=alert(1)&amp;gt;"));
+        assert!(text.contains("&amp;lt;img src=x onerror=alert(1)>"));
         assert!(!text.contains("\n&lt;img"));
     }
 

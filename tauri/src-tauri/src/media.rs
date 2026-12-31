@@ -855,6 +855,26 @@ mod tests {
     }
 
     #[test]
+    fn desktop_subtitle_response_has_markup_made_inert() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("side_0.vtt");
+        fs::write(
+            &path,
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n&lt;img src=x onerror=alert(1)&gt;\n",
+        )
+        .unwrap();
+
+        let response = vtt_response(&path);
+        let body = String::from_utf8(response.body().to_vec()).unwrap();
+        assert!(body.contains("&amp;lt;img src=x onerror=alert(1)>"));
+        assert!(!body.contains("\n&lt;img"));
+        assert_eq!(
+            response.headers().get(CONTENT_LENGTH).unwrap().to_str().unwrap(),
+            body.len().to_string()
+        );
+    }
+
+    #[test]
     fn converts_srt_timestamps_and_bom_to_webvtt() {
         let srt = "\u{feff}1\r\n00:00:01,500 --> 00:00:04,250\r\nOlá, mundo!\r\n";
         let vtt = srt_to_vtt(srt);
