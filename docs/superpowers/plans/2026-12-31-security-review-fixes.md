@@ -82,10 +82,10 @@ Tasks are independent of each other and can land in any order.
 1. The six exact strings `<i>`, `</i>`, `<b>`, `</b>`, `<u>`, `</u>` are kept.
 2. Any other `<` up to the next `>` on the same line is removed; the text around it stays.
 3. A `<` with no `>` after it on the same line is written as `&amp;lt;`.
-4. Every `&` in the input is written as `&amp;`.
+4. In text, the entities `&amp;`, `&lt;`, `&gt;`, `&quot;`, `&nbsp;`, `&lrm;` and `&rlm;` are decoded once to their character. Then every `&` is written as `&amp;` and every `<` as `&amp;lt;`; other characters go out as they are. (Revised after the final review: the first version encoded every `&` without decoding, which showed `&amp;` literally in native captions on iPhone fullscreen.)
 5. `>` and line terminators (`\n`, `\r\n`) are never touched.
 
-Rule 4 is deliberate double encoding: the player decodes entities once and then parses the result as HTML, so `&amp;lt;` is what displays a literal `<`. Say so in one comment above `sanitize`, since the reason is not visible in the code.
+The `<` is deliberately double encoded: the in-page player decodes entities once and then parses the result as HTML, so `&amp;lt;` is what displays a literal `<`. The unit tests in `vtt.rs` are the reference for exact outputs; the test block below is the first version. Say so in one comment above `sanitize`, since the reason is not visible in the code.
 
 - [ ] **Step 1: Write the failing unit tests in `vtt.rs`**
 
@@ -498,8 +498,8 @@ git commit -m "fix(tauri): refuse password sessions on the pc server"
 
 ## Rollout (after the tasks, each needs the owner's go-ahead)
 
-1. **Database:** `npx supabase db push` to the hosted project applies Task 3. It takes effect at once and does not depend on any client release.
-2. **Web:** merging deploys Task 2 to Vercel. Before relying on it, confirm that `VITE_SUPABASE_URL` in the Vercel project is a `https://<ref>.supabase.co` address; a custom domain would need adding to `connect-src`. Then, in the production web app with DevTools open, check that the console shows no CSP violation while doing each of: sign in by email code, sign in with Google, play an `.mp4`, play an `.mkv` in Chrome (hls.js, loaded from the app's own origin), switch a subtitle track on. If any fails, Vercel's instant rollback restores the previous deployment.
+1. **Database, before the branch is pushed:** `npx supabase db push` to the hosted project applies Task 3. It takes effect at once and does not depend on any client release. The repository is public and this document describes how F2 is exploited, so the database goes first. While there, confirm in the hosted Auth settings that manual identity linking is off (it is in the local `config.toml`): with it on, a password session could attach its own Google identity and come back as an OAuth session.
+2. **Web:** merging deploys Task 2 to Vercel. Before relying on it, confirm that `VITE_SUPABASE_URL` in the Vercel project is a `https://<ref>.supabase.co` address; a custom domain would need adding to `connect-src`. Then, in the production web app with DevTools open, check that the console shows no CSP violation while doing each of: sign in by email code, sign in with Google, play an `.mp4`, play an `.mkv` in Chrome (hls.js, loaded from the app's own origin), switch a subtitle track on. The Cast button is gone on purpose: its SDK loads from gstatic.com, which the policy does not allow. On an iPhone in fullscreen, a subtitle containing `&amp;` should show `&`; a literal `<` shows as `&lt;` there, which is the accepted cost of keeping it inert in the in-page renderer. If any fails, Vercel's instant rollback restores the previous deployment.
 3. **Desktop:** Tasks 1 and 4 ship with the next desktop release. Until the owner's PC runs it, the web player is protected from F1 by the CSP alone.
 
 This playback check cannot be done before deploying: a preview deployment's origin is not in the PC server's CORS list, and local `dev:web` runs Vite's dev server, which the policy would break.
