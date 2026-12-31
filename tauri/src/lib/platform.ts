@@ -78,7 +78,10 @@ export function pathExists(path: string): Promise<boolean> {
 }
 
 export async function resolveMediaSrc(path: string): Promise<string> {
-  if (mode === "tauri") return convertFileSrc(path);
+  if (mode === "tauri") {
+    const playable = await invoke<string>("prepare_media", { path });
+    return convertFileSrc(playable, "stream");
+  }
   if (mode === "demo") return path;
   const target = parseWebPath(path);
   if (!target) throw new MediaUnavailableError("missing");

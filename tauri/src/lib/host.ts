@@ -5,7 +5,7 @@ const REQUEST_TIMEOUT_MS = 4_000;
 
 export type HostStatus = { url: string | null; online: boolean };
 
-export type MediaFailure = "offline" | "missing";
+export type MediaFailure = "offline" | "missing" | "unplayable";
 
 export class MediaUnavailableError extends Error {
   reason: MediaFailure;
