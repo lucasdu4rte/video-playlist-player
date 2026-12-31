@@ -13,12 +13,37 @@ use tauri::{AppHandle, Manager, UriSchemeContext, UriSchemeResponder};
 
 const MAX_CHUNK: u64 = 1024 * 1024;
 const TRANSCODE_EXTS: &[&str] = &["mkv", "avi", "wmv", "ts", "mpg", "mpeg"];
+const FFMPEG_SEARCH_PATHS: &[&str] = &[
+    "/opt/homebrew/bin/ffmpeg",
+    "/usr/local/bin/ffmpeg",
+    "/usr/bin/ffmpeg",
+];
 
 pub fn needs_browser_transcode(path: &Path) -> bool {
     path.extension()
         .and_then(|ext| ext.to_str())
         .map(|ext| TRANSCODE_EXTS.contains(&ext.to_lowercase().as_str()))
         .unwrap_or(false)
+}
+
+pub fn find_ffmpeg() -> PathBuf {
+    if let Some(found) = find_on_path(if cfg!(windows) { "ffmpeg.exe" } else { "ffmpeg" }) {
+        return found;
+    }
+    for candidate in FFMPEG_SEARCH_PATHS {
+        let path = Path::new(candidate);
+        if path.is_file() {
+            return path.to_path_buf();
+        }
+    }
+    PathBuf::from("ffmpeg")
+}
+
+fn find_on_path(binary: &str) -> Option<PathBuf> {
+    let paths = std::env::var_os("PATH")?;
+    std::env::split_paths(&paths)
+        .map(|dir| dir.join(binary))
+        .find(|candidate| candidate.is_file())
 }
 
 pub fn read_media_chunk(
@@ -223,7 +248,8 @@ pub fn prepare_media(app: AppHandle, path: String) -> Result<String, String> {
         return Err("missing".into());
     }
     let playable = if needs_browser_transcode(&source) {
-        prepare_hls(&app, &source)?
+        let cache_root = app.path().app_cache_dir().map_err(|e| e.to_string())?;
+        prepare_hls_in_dir(&cache_root, &source)?
     } else {
         source
     };
@@ -239,13 +265,12 @@ fn inflight() -> &'static Mutex<HashSet<PathBuf>> {
     JOBS.get_or_init(|| Mutex::new(HashSet::new()))
 }
 
-fn prepare_hls(app: &AppHandle, source: &Path) -> Result<PathBuf, String> {
-    let cache = app
-        .path()
-        .app_cache_dir()
-        .map_err(|e| e.to_string())?
-        .join("playback")
-        .join(cache_name(source)?);
+pub fn hls_dir_for(cache_root: &Path, source: &Path) -> Result<PathBuf, String> {
+    Ok(cache_root.join("playback").join(cache_name(source)?))
+}
+
+pub fn prepare_hls_in_dir(cache_root: &Path, source: &Path) -> Result<PathBuf, String> {
+    let cache = hls_dir_for(cache_root, source)?;
     std::fs::create_dir_all(&cache).map_err(|e| e.to_string())?;
     let playlist = cache.join("index.m3u8");
     if playlist_ready(&playlist) {
@@ -255,13 +280,19 @@ fn prepare_hls(app: &AppHandle, source: &Path) -> Result<PathBuf, String> {
     {
         let mut jobs = inflight().lock().unwrap();
         if jobs.insert(cache.clone()) {
-            start_hls(source, &cache)?;
+            if let Err(err) = start_hls(source, &cache) {
+                jobs.remove(&cache);
+                return Err(err);
+            }
         }
     }
 
     for _ in 0..150 {
         if playlist_ready(&playlist) {
             return Ok(playlist);
+        }
+        if !inflight().lock().unwrap().contains(&cache) {
+            break;
         }
         thread::sleep(Duration::from_millis(200));
     }
@@ -277,15 +308,20 @@ fn playlist_ready(playlist: &Path) -> bool {
 fn start_hls(source: &Path, cache: &Path) -> Result<(), String> {
     let playlist = cache.join("index.m3u8");
     let segments = cache.join("seg%03d.ts");
-    let videotoolbox = spawn_hls(source, &playlist, &segments, true)?;
+    let use_videotoolbox = cfg!(target_os = "macos");
+    let primary = spawn_hls(source, &playlist, &segments, use_videotoolbox)?;
     let cache = cache.to_path_buf();
     let source = source.to_path_buf();
     thread::spawn(move || {
-        let mut child = videotoolbox;
+        let mut child = primary;
         let ok = child.wait().map(|status| status.success()).unwrap_or(false);
-        if !ok {
-            if let Ok(mut fallback) = spawn_hls(&source, &cache.join("index.m3u8"), &cache.join("seg%03d.ts"), false)
-            {
+        if !ok && use_videotoolbox {
+            if let Ok(mut fallback) = spawn_hls(
+                &source,
+                &cache.join("index.m3u8"),
+                &cache.join("seg%03d.ts"),
+                false,
+            ) {
                 let _ = fallback.wait();
             }
         }
@@ -300,7 +336,7 @@ fn spawn_hls(
     segments: &Path,
     videotoolbox: bool,
 ) -> Result<std::process::Child, String> {
-    let mut cmd = Command::new("ffmpeg");
+    let mut cmd = Command::new(find_ffmpeg());
     cmd.args([
         "-y",
         "-i",
@@ -311,9 +347,18 @@ fn spawn_hls(
         "0:a:0?",
     ]);
     if videotoolbox {
-        cmd.args(["-c:v", "h264_videotoolbox", "-b:v", "8M"]);
+        cmd.args(["-c:v", "h264_videotoolbox", "-pix_fmt", "yuv420p", "-b:v", "8M"]);
     } else {
-        cmd.args(["-c:v", "libx264", "-preset", "veryfast", "-crf", "20"]);
+        cmd.args([
+            "-c:v",
+            "libx264",
+            "-pix_fmt",
+            "yuv420p",
+            "-preset",
+            "veryfast",
+            "-crf",
+            "20",
+        ]);
     }
     cmd.args([
         "-c:a",
@@ -326,6 +371,8 @@ fn spawn_hls(
         "4",
         "-hls_playlist_type",
         "event",
+        "-hls_flags",
+        "temp_file",
         "-hls_segment_filename",
         &segments.to_string_lossy(),
         &playlist.to_string_lossy(),

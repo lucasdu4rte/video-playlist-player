@@ -3,9 +3,11 @@ use std::path::{Path as FsPath, PathBuf};
 use std::sync::{Arc, RwLock};
 use std::time::{SystemTime, UNIX_EPOCH};
 
+use axum::body::Body;
 use axum::extract::{FromRequestParts, Path, Query, Request, State};
 use axum::http::header::{
-    ACCEPT_RANGES, AUTHORIZATION, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE, RANGE,
+    ACCEPT_RANGES, AUTHORIZATION, CACHE_CONTROL, CONTENT_LENGTH, CONTENT_RANGE, CONTENT_TYPE,
+    RANGE,
 };
 use axum::http::request::Parts;
 use axum::http::{HeaderValue, Method, StatusCode};
@@ -23,7 +25,7 @@ use super::allowlist::Allowlist;
 use super::jwt::{verify_token, Claims, JwksCache};
 use super::paths::resolve_media_path;
 use super::signing::{sign, verify};
-use crate::{build_tree, Node};
+use crate::{build_tree, media, Node};
 
 const MEDIA_URL_TTL_SECS: u64 = 12 * 60 * 60;
 const DEV_ORIGIN: &str = "http://localhost:1420";
@@ -36,6 +38,7 @@ pub type Libraries = Arc<RwLock<HashMap<String, PathBuf>>>;
 pub struct AppState {
     pub secret: Arc<Vec<u8>>,
     pub libraries: Libraries,
+    pub cache_dir: PathBuf,
     pub jwks: Arc<JwksCache>,
     pub allowlist: Arc<Allowlist>,
 }
@@ -52,6 +55,7 @@ pub fn router(state: AppState, allowed_origins: &[String]) -> Router {
         .route("/api/tree/{library}", get(tree))
         .route("/api/sign", post(sign_media))
         .route("/media/{library}/{*rel}", get(media))
+        .route("/hls/{library}/{*rest}", get(hls))
         .layer(cors(allowed_origins))
         .with_state(state)
 }
@@ -149,15 +153,28 @@ async fn sign_media(
     Json(request): Json<SignRequest>,
 ) -> Result<Json<SignResponse>, StatusCode> {
     let root = state.library_root(&request.library).ok_or(StatusCode::NOT_FOUND)?;
-    resolve_media_path(&root, &request.path).map_err(|_| StatusCode::NOT_FOUND)?;
+    let file = resolve_media_path(&root, &request.path).map_err(|_| StatusCode::NOT_FOUND)?;
     let exp = unix_now() + MEDIA_URL_TTL_SECS;
     let sig = sign(&state.secret, &claims.sub, &request.library, &request.path, exp);
-    let url = format!(
-        "/media/{}/{}?u={}&exp={exp}&sig={sig}",
-        encode_segment(&request.library),
-        request.path.split('/').map(encode_segment).collect::<Vec<_>>().join("/"),
-        encode_segment(&claims.sub),
-    );
+    let encoded_lib = encode_segment(&request.library);
+    let encoded_rel = request
+        .path
+        .split('/')
+        .map(encode_segment)
+        .collect::<Vec<_>>()
+        .join("/");
+    let query = format!("u={}&exp={exp}&sig={sig}", encode_segment(&claims.sub));
+
+    let url = if media::needs_browser_transcode(&file) {
+        let cache_dir = state.cache_dir.clone();
+        tokio::task::spawn_blocking(move || media::prepare_hls_in_dir(&cache_dir, &file))
+            .await
+            .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+            .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+        format!("/hls/{encoded_lib}/{encoded_rel}/index.m3u8?{query}")
+    } else {
+        format!("/media/{encoded_lib}/{encoded_rel}?{query}")
+    };
     Ok(Json(SignResponse { url }))
 }
 
@@ -199,6 +216,90 @@ async fn media(
     }
 }
 
+fn is_hls_segment(name: &str) -> bool {
+    name.strip_prefix("seg")
+        .and_then(|s| s.strip_suffix(".ts"))
+        .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
+}
+
+fn rewrite_web_playlist(text: &str, query: &MediaQuery) -> String {
+    let suffix = format!(
+        "?u={}&exp={}&sig={}",
+        encode_segment(&query.u),
+        query.exp,
+        encode_segment(&query.sig),
+    );
+    text.lines()
+        .map(|line| {
+            let trimmed = line.trim();
+            if trimmed.is_empty() || trimmed.starts_with('#') {
+                line.to_string()
+            } else {
+                format!("{trimmed}{suffix}")
+            }
+        })
+        .collect::<Vec<_>>()
+        .join("\n")
+        + "\n"
+}
+
+fn serve_hls_playlist(playlist_path: &FsPath, query: &MediaQuery) -> Response {
+    let Ok(text) = std::fs::read_to_string(playlist_path) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let rewritten = rewrite_web_playlist(&text, query);
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, "application/vnd.apple.mpegurl")
+        .header(CACHE_CONTROL, "no-store")
+        .body(Body::from(rewritten))
+        .unwrap()
+}
+
+async fn hls(
+    State(state): State<AppState>,
+    Path((library, rest)): Path<(String, String)>,
+    Query(query): Query<MediaQuery>,
+    request: Request,
+) -> Response {
+    let Some((rel, asset)) = rest.rsplit_once('/') else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let now = unix_now();
+    if !verify(&state.secret, &query.u, &library, rel, query.exp, &query.sig, now) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    let Some(root) = state.library_root(&library) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(file) = resolve_media_path(&root, rel) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(hls_dir) = media::hls_dir_for(&state.cache_dir, &file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+
+    if asset == "index.m3u8" {
+        return serve_hls_playlist(&hls_dir.join("index.m3u8"), &query);
+    }
+    if !is_hls_segment(asset) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let seg_path = hls_dir.join(asset);
+    if !seg_path.is_file() {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    match ServeFile::new(seg_path).oneshot(request).await {
+        Ok(mut response) => {
+            response
+                .headers_mut()
+                .insert(CONTENT_TYPE, HeaderValue::from_static("video/mp2t"));
+            response.into_response()
+        }
+        Err(never) => match never {},
+    }
+}
+
 fn unix_now() -> u64 {
     SystemTime::now()
         .duration_since(UNIX_EPOCH)
@@ -209,29 +310,37 @@ fn unix_now() -> u64 {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use axum::body::{to_bytes, Body};
+    use axum::body::to_bytes;
 
     const SECRET: &[u8] = b"0123456789abcdef0123456789abcdef";
     const LIBRARY: &str = "lib-1";
     const REL: &str = "Module 1/01 Intro.mp4";
+    const MKV_REL: &str = "Season 01/Episode 1.mkv";
 
-    fn app(root: &FsPath) -> Router {
+    fn app_with_cache(root: &FsPath, cache_dir: &FsPath) -> Router {
         let supabase_url = "http://127.0.0.1:54321";
         let http = reqwest::Client::new();
         let libraries = HashMap::from([(LIBRARY.to_string(), root.canonicalize().unwrap())]);
         let state = AppState {
             secret: Arc::new(SECRET.to_vec()),
             libraries: Arc::new(RwLock::new(libraries)),
+            cache_dir: cache_dir.to_path_buf(),
             jwks: Arc::new(JwksCache::new(supabase_url, http.clone())),
             allowlist: Arc::new(Allowlist::new(supabase_url, "test-key", http)),
         };
         router(state, &[])
     }
 
+    fn app(root: &FsPath) -> Router {
+        app_with_cache(root, root)
+    }
+
     fn library() -> tempfile::TempDir {
         let dir = tempfile::tempdir().unwrap();
         std::fs::create_dir_all(dir.path().join("Module 1")).unwrap();
         std::fs::write(dir.path().join(REL), b"0123456789").unwrap();
+        std::fs::create_dir_all(dir.path().join("Season 01")).unwrap();
+        std::fs::write(dir.path().join(MKV_REL), b"fake-mkv-bytes").unwrap();
         dir
     }
 
@@ -240,6 +349,13 @@ mod tests {
         let sig = sign(SECRET, "user-1", LIBRARY, rel, exp);
         let encoded = rel.split('/').map(encode_segment).collect::<Vec<_>>().join("/");
         format!("/media/{LIBRARY}/{encoded}?u=user-1&exp={exp}&sig={sig}")
+    }
+
+    fn signed_hls_uri(rel: &str, asset: &str) -> String {
+        let exp = unix_now() + 60;
+        let sig = sign(SECRET, "user-1", LIBRARY, rel, exp);
+        let encoded = rel.split('/').map(encode_segment).collect::<Vec<_>>().join("/");
+        format!("/hls/{LIBRARY}/{encoded}/{asset}?u=user-1&exp={exp}&sig={sig}")
     }
 
     async fn get(app: Router, uri: &str, range: Option<&str>) -> Response {
@@ -280,6 +396,68 @@ mod tests {
         let lib = library();
         let response = get(app(lib.path()), &format!("/api/tree/{LIBRARY}"), None).await;
         assert_eq!(response.status(), StatusCode::UNAUTHORIZED);
+    }
+
+    #[tokio::test]
+    async fn serves_rewritten_hls_playlist_and_signed_segments() {
+        let lib = library();
+        let cache = tempfile::tempdir().unwrap();
+        let mkv = lib.path().join(MKV_REL);
+        let hls_dir = media::hls_dir_for(cache.path(), &mkv).unwrap();
+        std::fs::create_dir_all(&hls_dir).unwrap();
+        std::fs::write(hls_dir.join("index.m3u8"), "#EXTM3U\n#EXTINF:4.0,\nseg000.ts\n").unwrap();
+        std::fs::write(hls_dir.join("seg000.ts"), b"ts-segment-data").unwrap();
+
+        let playlist = get(
+            app_with_cache(lib.path(), cache.path()),
+            &signed_hls_uri(MKV_REL, "index.m3u8"),
+            None,
+        )
+        .await;
+        assert_eq!(playlist.status(), StatusCode::OK);
+        assert_eq!(
+            playlist.headers().get(CONTENT_TYPE).unwrap(),
+            "application/vnd.apple.mpegurl"
+        );
+        let text = String::from_utf8(
+            to_bytes(playlist.into_body(), usize::MAX).await.unwrap().to_vec(),
+        )
+        .unwrap();
+        assert!(text.contains("seg000.ts?u=user-1&exp="));
+
+        let seg = get(
+            app_with_cache(lib.path(), cache.path()),
+            &signed_hls_uri(MKV_REL, "seg000.ts"),
+            None,
+        )
+        .await;
+        assert_eq!(seg.status(), StatusCode::OK);
+        assert_eq!(seg.headers().get(CONTENT_TYPE).unwrap(), "video/mp2t");
+        let bytes = to_bytes(seg.into_body(), usize::MAX).await.unwrap();
+        assert_eq!(&bytes[..], b"ts-segment-data");
+    }
+
+    #[tokio::test]
+    async fn rejects_invalid_or_unsigned_hls_requests() {
+        let lib = library();
+        let cache = tempfile::tempdir().unwrap();
+        let unsigned = format!("/hls/{LIBRARY}/Season%2001/Episode%201.mkv/index.m3u8");
+        assert_eq!(
+            get(app_with_cache(lib.path(), cache.path()), &unsigned, None)
+                .await
+                .status(),
+            StatusCode::UNAUTHORIZED
+        );
+        assert_eq!(
+            get(
+                app_with_cache(lib.path(), cache.path()),
+                &signed_hls_uri(MKV_REL, "secret.txt"),
+                None,
+            )
+            .await
+            .status(),
+            StatusCode::NOT_FOUND
+        );
     }
 
     #[test]

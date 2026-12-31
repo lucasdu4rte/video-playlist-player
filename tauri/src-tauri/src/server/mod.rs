@@ -116,12 +116,14 @@ pub async fn server_start(
         return Ok(PORT);
     }
     let data_dir = app.path().app_data_dir().map_err(|e| e.to_string())?;
+    let cache_dir = app.path().app_cache_dir().map_err(|e| e.to_string())?;
     let secret = signing::load_or_create_secret(&data_dir)
         .map_err(|e| format!("Could not read the share secret: {e}"))?;
     let http = reqwest::Client::new();
     let state = AppState {
         secret: Arc::new(secret),
         libraries: server.libraries.clone(),
+        cache_dir,
         jwks: Arc::new(JwksCache::new(&config.supabase_url, http.clone())),
         allowlist: Arc::new(Allowlist::new(&config.supabase_url, &config.supabase_key, http)),
     };
