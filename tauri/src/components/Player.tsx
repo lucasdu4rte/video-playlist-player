@@ -56,17 +56,17 @@ const FAILURE_COPY = {
   offline: {
     icon: CloudOff,
     title: "PC offline",
-    body: "The owner's computer isn't sharing right now. The library, notes and progress still work.",
+    body: "Videos unavailable. Notes and progress still work.",
   },
   missing: {
     icon: FileX,
-    title: "This video is no longer on the owner's computer.",
-    body: "It was moved or deleted after the library was last scanned.",
+    title: "Video not found",
+    body: "Moved or deleted on the host PC.",
   },
   unplayable: {
     icon: FileWarning,
-    title: "This video could not be played.",
-    body: "The file is too large to open as-is, or this format is not supported here.",
+    title: "Can’t play video",
+    body: "Unsupported format or file too large.",
   },
 } as const;
 

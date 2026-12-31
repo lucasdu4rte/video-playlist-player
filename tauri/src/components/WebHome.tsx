@@ -2,7 +2,7 @@ import { useCallback, useEffect, useRef, useState } from "react";
 import { FolderOpen, LogOut, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
-import { currentAccount, signOut } from "@/lib/auth";
+import { signOut } from "@/lib/auth";
 import { webRoot } from "@/lib/libraryPath";
 import { Watched } from "@/lib/store";
 import { listWebLibraries, type WebLibrary } from "@/lib/webLibrary";
@@ -20,18 +20,7 @@ type Props = { onOpen: (library: WebLibrary) => void };
 export function WebHome({ onOpen }: Props) {
   const [listing, setListing] = useState<Listing>({ status: "loading" });
   const [refreshing, setRefreshing] = useState(false);
-  const [email, setEmail] = useState("");
   const reqIdRef = useRef(0);
-
-  useEffect(() => {
-    let alive = true;
-    void currentAccount().then((account) => {
-      if (alive) setEmail(account?.email ?? "");
-    });
-    return () => {
-      alive = false;
-    };
-  }, []);
 
   const load = useCallback((silent: boolean) => {
     const id = ++reqIdRef.current;
@@ -73,13 +62,9 @@ export function WebHome({ onOpen }: Props) {
       <div className="mx-auto max-w-[1180px] px-4 pb-20 pt-10 sm:px-11 sm:pt-14">
         <section className="flex flex-col gap-6 pb-10 sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:pb-14">
           <div className="min-w-0">
-            <p className="eyebrow mb-3">Shared libraries</p>
             <h1 className="text-3xl font-semibold tracking-[-0.04em] sm:text-5xl">
-              Pick up where you left off.
+              Shared folders
             </h1>
-            <p className="mt-4 break-all text-[17px] text-muted-foreground">
-              Signed in as {email}
-            </p>
           </div>
           <div className="flex shrink-0 items-center gap-2 self-start sm:self-auto">
             <Button
@@ -123,16 +108,16 @@ function ListingBody({
   onRetry: () => void;
 }) {
   if (listing.status === "loading") {
-    return <p className="text-sm text-muted-foreground">Loading libraries…</p>;
+    return <p className="text-sm text-muted-foreground">Loading folders…</p>;
   }
   if (listing.status === "failed") {
     return (
       <div className="flex flex-col items-start gap-3">
         <p className="text-sm text-muted-foreground">
-          Couldn't load the libraries. Check your connection.
+          Couldn’t load folders.
         </p>
         <Button variant="outline" size="sm" onClick={onRetry}>
-          Try again
+          Retry
         </Button>
       </div>
     );
@@ -140,7 +125,7 @@ function ListingBody({
   if (listing.libraries.length === 0) {
     return (
       <p className="text-sm text-muted-foreground">
-        Nothing has been shared to the web yet.
+        No shared folders yet.
       </p>
     );
   }

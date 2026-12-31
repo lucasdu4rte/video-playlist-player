@@ -47,10 +47,9 @@ export function LinkLibraryDialog({ request, onClose }: Props) {
     >
       <DialogContent>
         <DialogHeader>
-          <DialogTitle>Already syncing this folder?</DialogTitle>
+          <DialogTitle>Link existing library?</DialogTitle>
           <DialogDescription>
-            If “{request?.name}” is a library you opened on another device, link it to share
-            its progress and notes.
+            Sync progress and notes for “{request?.name}” with another device.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">
@@ -68,7 +67,7 @@ export function LinkLibraryDialog({ request, onClose }: Props) {
         </div>
         <DialogFooter>
           <Button variant="secondary" disabled={busy} onClick={() => void choose(null)}>
-            Keep as a new library
+            Keep separate
           </Button>
         </DialogFooter>
       </DialogContent>

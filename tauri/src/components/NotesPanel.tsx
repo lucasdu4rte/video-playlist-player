@@ -68,10 +68,7 @@ export function NotesPanel({
           )}
           <StickyNote className="size-11 opacity-40" />
           <div className="text-base font-semibold text-foreground">
-            No video selected
-          </div>
-          <div className="max-w-72 text-xs">
-            Choose a video to start taking notes.
+            Select a video
           </div>
         </div>
       )}

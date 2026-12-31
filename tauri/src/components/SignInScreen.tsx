@@ -37,7 +37,7 @@ export function SignInScreen() {
       await sendEmailLink(address);
       setSentTo(address);
       setCode("");
-    }, "Couldn't send the email. Check the address and try again.");
+    }, "Couldn’t send email. Check the address and try again.");
   };
 
   const verifyCode = (event: FormEvent) => {
@@ -45,7 +45,7 @@ export function SignInScreen() {
     if (!sentTo) return;
     void attempt(
       () => verifyEmailCode(sentTo, code.trim()),
-      "That code didn't work. Check it or send a new email."
+      "Invalid code. Try again or request a new email."
     );
   };
 
@@ -66,8 +66,7 @@ export function SignInScreen() {
         {sentTo ? (
           <form onSubmit={verifyCode} className="flex flex-col gap-3">
             <p className="text-sm">
-              Check your email. Open the link we sent to {sentTo}, or type the
-              6-digit code.
+              Open the link sent to {sentTo} or enter the 6-digit code.
             </p>
             <Input
               value={code}

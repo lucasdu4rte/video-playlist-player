@@ -85,7 +85,7 @@ function CompactPlayerArea(props: Props) {
           <div className="flex h-full flex-col items-center justify-center gap-2 bg-card px-4 text-center text-muted-foreground">
             <PlaySquare className="size-11 opacity-40" />
             <div className="text-base font-semibold text-foreground">
-              No video selected
+              Select a video
             </div>
           </div>
         )}
@@ -260,10 +260,7 @@ function DesktopPlayerArea(props: Props) {
             <div className="flex h-full flex-col items-center justify-center gap-2 bg-card px-4 text-center text-muted-foreground">
               <PlaySquare className="size-11 opacity-40" />
               <div className="text-base font-semibold text-foreground">
-                No video selected
-              </div>
-              <div className="max-w-80 text-xs">
-                Choose a video from the library to start playing.
+                Select a video
               </div>
             </div>
           )}

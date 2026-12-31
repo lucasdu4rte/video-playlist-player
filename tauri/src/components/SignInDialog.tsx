@@ -62,7 +62,7 @@ export function SignInDialog({ open, onOpenChange }: Props) {
         <DialogHeader>
           <DialogTitle>Sign in</DialogTitle>
           <DialogDescription>
-            Keep watched videos, progress and notes in sync across your devices.
+            Sync progress and notes across devices.
           </DialogDescription>
         </DialogHeader>
 
