@@ -103,6 +103,9 @@ jobs:
         id: tauri
         env:
           GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+          VITE_SUPABASE_URL: ${{ vars.VITE_SUPABASE_URL }}
+          VITE_SUPABASE_PUBLISHABLE_KEY: ${{ secrets.VITE_SUPABASE_PUBLISHABLE_KEY }}
+          VITE_WEB_ORIGIN: ${{ vars.VITE_WEB_ORIGIN }}
         with:
           projectPath: tauri
           args: ${{ matrix.args }}
