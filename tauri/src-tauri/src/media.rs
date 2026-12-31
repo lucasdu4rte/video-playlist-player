@@ -187,12 +187,13 @@ fn playlist_response(path: &Path, uri: &tauri::http::Uri) -> Response<Cow<'stati
 }
 
 fn vtt_response(path: &Path) -> Response<Cow<'static, [u8]>> {
-    let Ok(bytes) = std::fs::read(path) else {
+    let Ok(vtt) = crate::vtt::read_sanitized(path) else {
         return Response::builder()
             .status(StatusCode::NOT_FOUND)
             .body(Cow::Borrowed(b"missing".as_slice()))
             .unwrap();
     };
+    let bytes = vtt.into_bytes();
     Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "text/vtt; charset=utf-8")

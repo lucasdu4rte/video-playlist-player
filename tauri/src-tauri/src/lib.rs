@@ -1,6 +1,7 @@
 mod media;
 mod server;
 mod tray;
+mod vtt;
 
 use std::cmp::Ordering;
 use std::path::{Path, PathBuf};
