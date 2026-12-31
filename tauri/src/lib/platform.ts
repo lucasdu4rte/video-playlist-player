@@ -235,6 +235,10 @@ export function onSharingHeartbeatTick(cb: () => void): Promise<UnlistenFn> {
   return listenEvent("sharing:heartbeat-tick", cb);
 }
 
+export function onTunnelExited(cb: () => void): Promise<UnlistenFn> {
+  return listenEvent("tunnel:exited", cb);
+}
+
 export function onWindowHidden(cb: () => void): Promise<UnlistenFn> {
   return listenEvent("app:window-hidden", cb);
 }

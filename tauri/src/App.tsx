@@ -113,6 +113,7 @@ export default function App() {
   const wakeWantedRef = useRef(false);
   const wakePendingRef = useRef(false);
   const scanTokenRef = useRef(0);
+  const refreshTokenRef = useRef(0);
   const playerRef = useRef<PlayerHandle | null>(null);
   const sidebarPanelRef = useRef<ImperativePanelHandle | null>(null);
   const searchRef = useRef<HTMLInputElement | null>(null);
@@ -334,8 +335,10 @@ export default function App() {
       setSidebarCollapsed(false);
       setShowingNotes(false);
       let tree: FileNode[] = [];
+      let scanSucceeded = false;
       try {
         tree = await scanFolder(path);
+        scanSucceeded = true;
       } catch (e) {
         console.error("scan_folder failed", e);
       }
@@ -344,15 +347,14 @@ export default function App() {
       setIsLoading(false);
       Recents.record(path, name);
       const libraryId = Recents.libraryIdFor(path);
-      if (mode === "tauri") {
+      if (mode === "tauri" && scanSucceeded) {
         publishTree(libraryId, tree, path).catch((e) =>
           console.error("publish tree failed", e)
         );
       }
       void registerOpenedLibrary(path, name).then((request) => {
-        if (scanTokenRef.current !== token) return;
         if (request) {
-          setLinkRequest(request);
+          if (scanTokenRef.current === token) setLinkRequest(request);
           return;
         }
         if (isNewFolder && isSharing()) {
@@ -383,11 +385,12 @@ export default function App() {
 
   const refreshCurrentFolder = useCallback(async () => {
     if (!rootPath) return;
-    const token = scanTokenRef.current;
+    const folderToken = scanTokenRef.current;
+    const refreshToken = ++refreshTokenRef.current;
     setIsRefreshing(true);
     try {
       const tree = await scanFolder(rootPath);
-      if (scanTokenRef.current !== token) return;
+      if (scanTokenRef.current !== folderToken || refreshTokenRef.current !== refreshToken) return;
       setRoots(tree);
       if (mode === "tauri") {
         publishTree(Recents.libraryIdFor(rootPath), tree, rootPath).catch((e) =>
@@ -397,7 +400,9 @@ export default function App() {
     } catch (e) {
       console.error("refresh folder failed", e);
     } finally {
-      if (scanTokenRef.current === token) setIsRefreshing(false);
+      if (scanTokenRef.current === folderToken && refreshTokenRef.current === refreshToken) {
+        setIsRefreshing(false);
+      }
     }
   }, [rootPath]);
 

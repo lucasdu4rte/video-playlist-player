@@ -150,13 +150,13 @@ export function Home({
 
   const performRemove = (folder: RecentFolder) => {
     const id = Recents.libraryIdFor(folder.path);
-    if (account && shared.has(id)) {
-      setOnWeb(id, false).catch((e) => console.error("unshare removed folder failed", e));
-    }
     Watched.removeAll(folder.path);
     Notes.removeAll(folder.path);
     Playback.clearLastPlayedUnder(folder.path);
     Recents.remove(folder.id);
+    if (account && shared.has(id)) {
+      setOnWeb(id, false).catch((e) => console.error("unshare removed folder failed", e));
+    }
     setDialog(null);
     onChanged();
   };

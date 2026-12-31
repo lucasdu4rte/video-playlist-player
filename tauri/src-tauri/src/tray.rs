@@ -10,12 +10,25 @@ use tauri_plugin_opener::OpenerExt;
 const TRAY_ID: &str = "main-tray";
 const QUIT_FALLBACK: Duration = Duration::from_secs(3);
 
+struct TrayMenuItems {
+    status: MenuItem<tauri::Wry>,
+    toggle: MenuItem<tauri::Wry>,
+    open_web: MenuItem<tauri::Wry>,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+struct TrayLabels {
+    status: &'static str,
+    toggle: &'static str,
+    toggle_enabled: bool,
+    tooltip: &'static str,
+}
+
 #[derive(Default)]
 pub struct TrayState {
     quitting: AtomicBool,
-    status_item: Mutex<Option<MenuItem<tauri::Wry>>>,
-    toggle_item: Mutex<Option<MenuItem<tauri::Wry>>>,
-    open_web_item: Mutex<Option<MenuItem<tauri::Wry>>>,
+    sharing_active: AtomicBool,
+    items: Mutex<Option<TrayMenuItems>>,
     web_origin: Mutex<Option<String>>,
 }
 
@@ -26,6 +39,10 @@ impl TrayState {
 
     pub fn mark_quitting(&self) {
         self.quitting.store(true, Ordering::SeqCst);
+    }
+
+    pub fn should_hide_on_close(&self) -> bool {
+        !self.is_quitting() && self.sharing_active.load(Ordering::SeqCst)
     }
 }
 
@@ -74,9 +91,11 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     )?;
 
     let state = app.state::<TrayState>();
-    *state.status_item.lock().unwrap() = Some(status);
-    *state.toggle_item.lock().unwrap() = Some(toggle);
-    *state.open_web_item.lock().unwrap() = Some(open_web);
+    *state.items.lock().unwrap() = Some(TrayMenuItems {
+        status,
+        toggle,
+        open_web,
+    });
 
     let mut builder = TrayIconBuilder::with_id(TRAY_ID)
         .tooltip("Video Playlist Player")
@@ -117,41 +136,37 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-fn labels_for(
-    signed_in: bool,
-    sharing: bool,
-    busy: bool,
-) -> (&'static str, &'static str, bool, &'static str) {
+fn labels_for(signed_in: bool, sharing: bool, busy: bool) -> TrayLabels {
     if !signed_in {
-        return (
-            "Web access: Sign in required",
-            "Sign in to share on web",
-            false,
-            "Video Playlist Player",
-        );
+        return TrayLabels {
+            status: "Web access: Sign in required",
+            toggle: "Sign in to share on web",
+            toggle_enabled: false,
+            tooltip: "Video Playlist Player",
+        };
     }
     if busy {
-        return (
-            "Web access: Starting…",
-            "Starting Web access…",
-            false,
-            "Video Playlist Player — Starting web access…",
-        );
+        return TrayLabels {
+            status: "Web access: Starting…",
+            toggle: "Starting Web access…",
+            toggle_enabled: false,
+            tooltip: "Video Playlist Player — Starting web access…",
+        };
     }
     if sharing {
-        return (
-            "Web access: On",
-            "Turn off Web access",
-            true,
-            "Video Playlist Player — Web access on",
-        );
+        return TrayLabels {
+            status: "Web access: On",
+            toggle: "Turn off Web access",
+            toggle_enabled: true,
+            tooltip: "Video Playlist Player — Web access on",
+        };
     }
-    (
-        "Web access: Off",
-        "Turn on Web access",
-        true,
-        "Video Playlist Player",
-    )
+    TrayLabels {
+        status: "Web access: Off",
+        toggle: "Turn on Web access",
+        toggle_enabled: true,
+        tooltip: "Video Playlist Player",
+    }
 }
 
 #[tauri::command]
@@ -163,22 +178,21 @@ pub fn tray_set_state(
     busy: bool,
     web_origin: Option<String>,
 ) {
-    let (status_text, toggle_text, toggle_enabled, tooltip) = labels_for(signed_in, sharing, busy);
+    let labels = labels_for(signed_in, sharing, busy);
     let has_origin = web_origin.as_deref().is_some_and(|u| !u.is_empty());
+    state
+        .sharing_active
+        .store(signed_in && (sharing || busy), Ordering::SeqCst);
     *state.web_origin.lock().unwrap() = web_origin;
 
-    if let Some(item) = state.status_item.lock().unwrap().as_ref() {
-        let _ = item.set_text(status_text);
-    }
-    if let Some(item) = state.toggle_item.lock().unwrap().as_ref() {
-        let _ = item.set_text(toggle_text);
-        let _ = item.set_enabled(toggle_enabled);
-    }
-    if let Some(item) = state.open_web_item.lock().unwrap().as_ref() {
-        let _ = item.set_enabled(signed_in && sharing && has_origin);
+    if let Some(items) = state.items.lock().unwrap().as_ref() {
+        let _ = items.status.set_text(labels.status);
+        let _ = items.toggle.set_text(labels.toggle);
+        let _ = items.toggle.set_enabled(labels.toggle_enabled);
+        let _ = items.open_web.set_enabled(signed_in && sharing && has_origin);
     }
     if let Some(tray) = app.tray_by_id(TRAY_ID) {
-        let _ = tray.set_tooltip(Some(tooltip));
+        let _ = tray.set_tooltip(Some(labels.tooltip));
     }
 }
 
@@ -195,45 +209,56 @@ pub fn app_quit(app: AppHandle, state: State<'_, TrayState>) {
 
 #[cfg(test)]
 mod tests {
-    use super::labels_for;
+    use super::{labels_for, TrayLabels, TrayState};
+    use std::sync::atomic::Ordering;
 
     #[test]
     fn tray_labels_reflect_signed_out_idle_busy_and_active_states() {
         assert_eq!(
             labels_for(false, false, false),
-            (
-                "Web access: Sign in required",
-                "Sign in to share on web",
-                false,
-                "Video Playlist Player",
-            )
+            TrayLabels {
+                status: "Web access: Sign in required",
+                toggle: "Sign in to share on web",
+                toggle_enabled: false,
+                tooltip: "Video Playlist Player",
+            }
         );
         assert_eq!(
             labels_for(true, false, false),
-            (
-                "Web access: Off",
-                "Turn on Web access",
-                true,
-                "Video Playlist Player",
-            )
+            TrayLabels {
+                status: "Web access: Off",
+                toggle: "Turn on Web access",
+                toggle_enabled: true,
+                tooltip: "Video Playlist Player",
+            }
         );
         assert_eq!(
             labels_for(true, false, true),
-            (
-                "Web access: Starting…",
-                "Starting Web access…",
-                false,
-                "Video Playlist Player — Starting web access…",
-            )
+            TrayLabels {
+                status: "Web access: Starting…",
+                toggle: "Starting Web access…",
+                toggle_enabled: false,
+                tooltip: "Video Playlist Player — Starting web access…",
+            }
         );
         assert_eq!(
             labels_for(true, true, false),
-            (
-                "Web access: On",
-                "Turn off Web access",
-                true,
-                "Video Playlist Player — Web access on",
-            )
+            TrayLabels {
+                status: "Web access: On",
+                toggle: "Turn off Web access",
+                toggle_enabled: true,
+                tooltip: "Video Playlist Player — Web access on",
+            }
         );
+    }
+
+    #[test]
+    fn close_hides_to_tray_only_while_sharing_and_not_quitting() {
+        let state = TrayState::default();
+        assert!(!state.should_hide_on_close());
+        state.sharing_active.store(true, Ordering::SeqCst);
+        assert!(state.should_hide_on_close());
+        state.mark_quitting();
+        assert!(!state.should_hide_on_close());
     }
 }
