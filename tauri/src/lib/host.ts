@@ -8,6 +8,28 @@ const SIGN_TIMEOUT_MS = 45_000;
 
 export type HostStatus = { url: string | null; online: boolean };
 
+export type AudioTrackInfo = {
+  index: number;
+  label: string;
+  language: string | null;
+  default: boolean;
+};
+
+export type SubtitleTrack = {
+  id: string;
+  label: string;
+  language: string | null;
+  default: boolean;
+  src: string;
+};
+
+export type ResolvedMedia = {
+  src: string;
+  audioTracks: AudioTrackInfo[];
+  activeAudio: number;
+  subtitles: SubtitleTrack[];
+};
+
 export type MediaFailure = "offline" | "missing" | "unplayable";
 
 export class MediaUnavailableError extends Error {
@@ -73,25 +95,58 @@ async function bearerToken(): Promise<string> {
   return token;
 }
 
-export async function signMediaUrl(libraryId: string, relPath: string): Promise<string> {
+type SignApiResponse = {
+  url: string;
+  audioTracks?: AudioTrackInfo[];
+  activeAudio?: number;
+  subtitles?: {
+    id: string;
+    label: string;
+    language: string | null;
+    default: boolean;
+    url: string;
+  }[];
+};
+
+export async function signMedia(
+  libraryId: string,
+  relPath: string,
+  audioTrack?: number
+): Promise<ResolvedMedia> {
   const host = await hostStatus();
   if (!host.url || !host.online) throw new MediaUnavailableError("offline");
   const token = await bearerToken();
+  const payload: { library: string; path: string; audioTrack?: number } = {
+    library: libraryId,
+    path: relPath,
+  };
+  if (audioTrack !== undefined) payload.audioTrack = audioTrack;
   const res = await fetch(`${host.url}/api/sign`, {
     method: "POST",
     headers: {
       "Content-Type": "application/json",
       Authorization: `Bearer ${token}`,
     },
-    body: JSON.stringify({ library: libraryId, path: relPath }),
+    body: JSON.stringify(payload),
     signal: AbortSignal.timeout(SIGN_TIMEOUT_MS),
   }).catch(() => null);
   if (!res) throw new MediaUnavailableError("offline");
   if (res.status === 404) throw new MediaUnavailableError("missing");
   if (res.status === 422) throw new MediaUnavailableError("unplayable");
   if (!res.ok) throw new MediaUnavailableError("offline");
-  const body = (await res.json()) as { url: string };
-  return host.url + body.url;
+  const body = (await res.json()) as SignApiResponse;
+  return {
+    src: host.url + body.url,
+    audioTracks: body.audioTracks ?? [],
+    activeAudio: body.activeAudio ?? 0,
+    subtitles: (body.subtitles ?? []).map((sub) => ({
+      id: sub.id,
+      label: sub.label,
+      language: sub.language,
+      default: sub.default,
+      src: host.url + sub.url,
+    })),
+  };
 }
 
 export async function fetchLiveTree(libraryId: string): Promise<FileNode[] | null> {

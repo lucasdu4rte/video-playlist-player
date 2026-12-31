@@ -10,12 +10,19 @@ import {
   FileVideo2,
   Play,
   Check,
+  AudioLines,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import {
+  DropdownMenu,
+  DropdownMenuContent,
+  DropdownMenuItem,
+  DropdownMenuTrigger,
+} from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { Playback } from "@/lib/store";
-import type { FileNode } from "@/lib/platform";
+import type { AudioTrackInfo, FileNode } from "@/lib/platform";
 import { cn } from "@/lib/utils";
 
 function formatTime(seconds?: number) {
@@ -42,6 +49,9 @@ type Props = {
   compact?: boolean;
   playlist?: FileNode[];
   watchedPaths?: Set<string>;
+  audioTracks?: AudioTrackInfo[];
+  activeAudio?: number;
+  onSelectAudio?: (index: number) => void;
   onHome: () => void;
   onExpandSidebar: () => void;
   onNext: () => void;
@@ -118,6 +128,11 @@ function CompactPlayerArea(props: Props) {
                 <span className="ml-1 size-1.5 rounded-full bg-primary" />
               )}
             </Button>
+            <AudioTrackPicker
+              tracks={props.audioTracks}
+              active={props.activeAudio}
+              onSelect={props.onSelectAudio}
+            />
             {props.nextVideo && (
               <Button
                 variant="outline"
@@ -298,6 +313,11 @@ function DesktopPlayerArea(props: Props) {
                   <span className="ml-1 size-1.5 rounded-full bg-primary" />
                 )}
               </Button>
+              <AudioTrackPicker
+                tracks={props.audioTracks}
+                active={props.activeAudio}
+                onSelect={props.onSelectAudio}
+              />
             </div>
           </div>
 
@@ -321,5 +341,46 @@ function DesktopPlayerArea(props: Props) {
         </>
       )}
     </div>
+  );
+}
+
+function AudioTrackPicker({
+  tracks,
+  active,
+  onSelect,
+}: {
+  tracks?: AudioTrackInfo[];
+  active?: number;
+  onSelect?: (index: number) => void;
+}) {
+  if (!tracks || tracks.length <= 1 || !onSelect) return null;
+  const current = tracks.find((t) => t.index === active) ?? tracks[0];
+  return (
+    <DropdownMenu>
+      <DropdownMenuTrigger asChild>
+        <Button variant="outline" size="sm" className="max-w-44 text-xs" aria-label="Audio track">
+          <AudioLines className="size-[15px] shrink-0" />
+          <span className="truncate">{current.label}</span>
+        </Button>
+      </DropdownMenuTrigger>
+      <DropdownMenuContent align="start">
+        {tracks.map((track) => (
+          <DropdownMenuItem
+            key={track.index}
+            onClick={() => {
+              if (track.index !== current.index) onSelect(track.index);
+            }}
+          >
+            <Check
+              className={cn(
+                "size-3.5 shrink-0",
+                track.index === current.index ? "opacity-100" : "opacity-0"
+              )}
+            />
+            <span className="truncate">{track.label}</span>
+          </DropdownMenuItem>
+        ))}
+      </DropdownMenuContent>
+    </DropdownMenu>
   );
 }

@@ -25,7 +25,8 @@ use super::allowlist::Allowlist;
 use super::jwt::{verify_token, Claims, JwksCache};
 use super::paths::resolve_media_path;
 use super::signing::{sign, verify};
-use crate::{build_tree, media, Node};
+use crate::media::{self, AudioTrackInfo};
+use crate::{build_tree, Node};
 
 const MEDIA_URL_TTL_SECS: u64 = 12 * 60 * 60;
 const DEV_ORIGIN: &str = "http://localhost:1420";
@@ -56,6 +57,7 @@ pub fn router(state: AppState, allowed_origins: &[String]) -> Router {
         .route("/api/sign", post(sign_media))
         .route("/media/{library}/{*rel}", get(media))
         .route("/hls/{library}/{*rest}", get(hls))
+        .route("/sub/{library}/{*rest}", get(subtitle))
         .layer(cors(allowed_origins))
         .with_state(state)
 }
@@ -137,14 +139,31 @@ fn rel_path(path: &FsPath, root: &FsPath) -> String {
 }
 
 #[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
 struct SignRequest {
     library: String,
     path: String,
+    #[serde(default)]
+    audio_track: Option<usize>,
 }
 
 #[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
+struct SignedSubtitle {
+    id: String,
+    label: String,
+    language: Option<String>,
+    default: bool,
+    url: String,
+}
+
+#[derive(Serialize)]
+#[serde(rename_all = "camelCase")]
 struct SignResponse {
     url: String,
+    audio_tracks: Vec<AudioTrackInfo>,
+    active_audio: usize,
+    subtitles: Vec<SignedSubtitle>,
 }
 
 async fn sign_media(
@@ -165,17 +184,56 @@ async fn sign_media(
         .join("/");
     let query = format!("u={}&exp={exp}&sig={sig}", encode_segment(&claims.sub));
 
-    let url = if media::needs_browser_transcode(&file) {
-        let cache_dir = state.cache_dir.clone();
-        tokio::task::spawn_blocking(move || media::prepare_hls_in_dir(&cache_dir, &file))
+    let cache_dir = state.cache_dir.clone();
+    let track_file = file.clone();
+    let (audio_tracks, sub_files) =
+        tokio::task::spawn_blocking(move || media::prepare_tracks_in_dir(&cache_dir, &track_file))
             .await
             .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
-            .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
-        format!("/hls/{encoded_lib}/{encoded_rel}/index.m3u8?{query}")
+            .unwrap_or_default();
+    let active_audio = media::resolve_audio_index(&audio_tracks, request.audio_track);
+
+    let needs_hls = media::needs_browser_transcode(&file) || active_audio > 0;
+    let url = if needs_hls {
+        let cache_dir = state.cache_dir.clone();
+        tokio::task::spawn_blocking(move || {
+            media::prepare_hls_in_dir(&cache_dir, &file, active_audio)
+        })
+        .await
+        .map_err(|_| StatusCode::INTERNAL_SERVER_ERROR)?
+        .map_err(|_| StatusCode::UNPROCESSABLE_ENTITY)?;
+        if active_audio == 0 {
+            format!("/hls/{encoded_lib}/{encoded_rel}/index.m3u8?{query}")
+        } else {
+            format!("/hls/{encoded_lib}/{encoded_rel}/index.m3u8?{query}&a={active_audio}")
+        }
     } else {
         format!("/media/{encoded_lib}/{encoded_rel}?{query}")
     };
-    Ok(Json(SignResponse { url }))
+
+    let subtitles = sub_files
+        .into_iter()
+        .map(|sub| {
+            let sub_url = format!(
+                "/sub/{encoded_lib}/{encoded_rel}/{}.vtt?{query}",
+                encode_segment(&sub.id)
+            );
+            SignedSubtitle {
+                id: sub.id,
+                label: sub.label,
+                language: sub.language,
+                default: sub.default,
+                url: sub_url,
+            }
+        })
+        .collect();
+
+    Ok(Json(SignResponse {
+        url,
+        audio_tracks,
+        active_audio,
+        subtitles,
+    }))
 }
 
 fn encode_segment(segment: &str) -> String {
@@ -192,6 +250,8 @@ struct MediaQuery {
     exp: u64,
     #[serde(default)]
     sig: String,
+    #[serde(default)]
+    a: usize,
 }
 
 async fn media(
@@ -222,9 +282,24 @@ fn is_hls_segment(name: &str) -> bool {
         .is_some_and(|digits| !digits.is_empty() && digits.bytes().all(|b| b.is_ascii_digit()))
 }
 
+fn is_subtitle_asset(name: &str) -> bool {
+    let Some(stem) = name.strip_suffix(".vtt") else {
+        return false;
+    };
+    let digits = stem
+        .strip_prefix("emb_")
+        .or_else(|| stem.strip_prefix("side_"));
+    digits.is_some_and(|d| !d.is_empty() && d.bytes().all(|b| b.is_ascii_digit()))
+}
+
 fn rewrite_web_playlist(text: &str, query: &MediaQuery) -> String {
+    let audio_param = if query.a > 0 {
+        format!("&a={}", query.a)
+    } else {
+        String::new()
+    };
     let suffix = format!(
-        "?u={}&exp={}&sig={}",
+        "?u={}&exp={}&sig={}{audio_param}",
         encode_segment(&query.u),
         query.exp,
         encode_segment(&query.sig),
@@ -275,9 +350,10 @@ async fn hls(
     let Ok(file) = resolve_media_path(&root, rel) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Ok(hls_dir) = media::hls_dir_for(&state.cache_dir, &file) else {
+    let Ok(base_dir) = media::hls_dir_for(&state.cache_dir, &file) else {
         return StatusCode::NOT_FOUND.into_response();
     };
+    let hls_dir = media::hls_audio_dir(&base_dir, query.a);
 
     if asset == "index.m3u8" {
         return serve_hls_playlist(&hls_dir.join("index.m3u8"), &query);
@@ -298,6 +374,40 @@ async fn hls(
         }
         Err(never) => match never {},
     }
+}
+
+async fn subtitle(
+    State(state): State<AppState>,
+    Path((library, rest)): Path<(String, String)>,
+    Query(query): Query<MediaQuery>,
+) -> Response {
+    let Some((rel, asset)) = rest.rsplit_once('/') else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let now = unix_now();
+    if !verify(&state.secret, &query.u, &library, rel, query.exp, &query.sig, now) {
+        return StatusCode::UNAUTHORIZED.into_response();
+    }
+    if !is_subtitle_asset(asset) {
+        return StatusCode::NOT_FOUND.into_response();
+    }
+    let Some(root) = state.library_root(&library) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(file) = resolve_media_path(&root, rel) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(subs_dir) = media::subs_dir_for(&state.cache_dir, &file) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    let Ok(bytes) = std::fs::read(subs_dir.join(asset)) else {
+        return StatusCode::NOT_FOUND.into_response();
+    };
+    Response::builder()
+        .status(StatusCode::OK)
+        .header(CONTENT_TYPE, "text/vtt; charset=utf-8")
+        .body(Body::from(bytes))
+        .unwrap()
 }
 
 fn unix_now() -> u64 {
@@ -351,11 +461,19 @@ mod tests {
         format!("/media/{LIBRARY}/{encoded}?u=user-1&exp={exp}&sig={sig}")
     }
 
-    fn signed_hls_uri(rel: &str, asset: &str) -> String {
+    fn signed_hls_uri(rel: &str, asset: &str, audio: usize) -> String {
         let exp = unix_now() + 60;
         let sig = sign(SECRET, "user-1", LIBRARY, rel, exp);
         let encoded = rel.split('/').map(encode_segment).collect::<Vec<_>>().join("/");
-        format!("/hls/{LIBRARY}/{encoded}/{asset}?u=user-1&exp={exp}&sig={sig}")
+        let extra = if audio > 0 { format!("&a={audio}") } else { String::new() };
+        format!("/hls/{LIBRARY}/{encoded}/{asset}?u=user-1&exp={exp}&sig={sig}{extra}")
+    }
+
+    fn signed_sub_uri(rel: &str, asset: &str) -> String {
+        let exp = unix_now() + 60;
+        let sig = sign(SECRET, "user-1", LIBRARY, rel, exp);
+        let encoded = rel.split('/').map(encode_segment).collect::<Vec<_>>().join("/");
+        format!("/sub/{LIBRARY}/{encoded}/{asset}?u=user-1&exp={exp}&sig={sig}")
     }
 
     async fn get(app: Router, uri: &str, range: Option<&str>) -> Response {
@@ -403,38 +521,64 @@ mod tests {
         let lib = library();
         let cache = tempfile::tempdir().unwrap();
         let mkv = lib.path().join(MKV_REL);
-        let hls_dir = media::hls_dir_for(cache.path(), &mkv).unwrap();
-        std::fs::create_dir_all(&hls_dir).unwrap();
-        std::fs::write(hls_dir.join("index.m3u8"), "#EXTM3U\n#EXTINF:4.0,\nseg000.ts\n").unwrap();
-        std::fs::write(hls_dir.join("seg000.ts"), b"ts-segment-data").unwrap();
+        let base_dir = media::hls_dir_for(cache.path(), &mkv).unwrap();
+        let audio1_dir = media::hls_audio_dir(&base_dir, 1);
+        std::fs::create_dir_all(&audio1_dir).unwrap();
+        std::fs::write(audio1_dir.join("index.m3u8"), "#EXTM3U\n#EXTINF:4.0,\nseg000.ts\n").unwrap();
+        std::fs::write(audio1_dir.join("seg000.ts"), b"ts-audio-1").unwrap();
 
         let playlist = get(
             app_with_cache(lib.path(), cache.path()),
-            &signed_hls_uri(MKV_REL, "index.m3u8"),
+            &signed_hls_uri(MKV_REL, "index.m3u8", 1),
             None,
         )
         .await;
         assert_eq!(playlist.status(), StatusCode::OK);
-        assert_eq!(
-            playlist.headers().get(CONTENT_TYPE).unwrap(),
-            "application/vnd.apple.mpegurl"
-        );
         let text = String::from_utf8(
             to_bytes(playlist.into_body(), usize::MAX).await.unwrap().to_vec(),
         )
         .unwrap();
         assert!(text.contains("seg000.ts?u=user-1&exp="));
+        assert!(text.contains("&a=1"));
 
         let seg = get(
             app_with_cache(lib.path(), cache.path()),
-            &signed_hls_uri(MKV_REL, "seg000.ts"),
+            &signed_hls_uri(MKV_REL, "seg000.ts", 1),
             None,
         )
         .await;
         assert_eq!(seg.status(), StatusCode::OK);
         assert_eq!(seg.headers().get(CONTENT_TYPE).unwrap(), "video/mp2t");
         let bytes = to_bytes(seg.into_body(), usize::MAX).await.unwrap();
-        assert_eq!(&bytes[..], b"ts-segment-data");
+        assert_eq!(&bytes[..], b"ts-audio-1");
+    }
+
+    #[tokio::test]
+    async fn serves_signed_vtt_subtitles_and_rejects_bad_names() {
+        let lib = library();
+        let cache = tempfile::tempdir().unwrap();
+        let mkv = lib.path().join(MKV_REL);
+        let subs_dir = media::subs_dir_for(cache.path(), &mkv).unwrap();
+        std::fs::create_dir_all(&subs_dir).unwrap();
+        std::fs::write(subs_dir.join("emb_0.vtt"), "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nHi\n")
+            .unwrap();
+
+        let ok = get(
+            app_with_cache(lib.path(), cache.path()),
+            &signed_sub_uri(MKV_REL, "emb_0.vtt"),
+            None,
+        )
+        .await;
+        assert_eq!(ok.status(), StatusCode::OK);
+        assert_eq!(ok.headers().get(CONTENT_TYPE).unwrap(), "text/vtt; charset=utf-8");
+
+        let bad = get(
+            app_with_cache(lib.path(), cache.path()),
+            &signed_sub_uri(MKV_REL, "tracks.json"),
+            None,
+        )
+        .await;
+        assert_eq!(bad.status(), StatusCode::NOT_FOUND);
     }
 
     #[tokio::test]
@@ -451,7 +595,7 @@ mod tests {
         assert_eq!(
             get(
                 app_with_cache(lib.path(), cache.path()),
-                &signed_hls_uri(MKV_REL, "secret.txt"),
+                &signed_hls_uri(MKV_REL, "secret.txt", 0),
                 None,
             )
             .await

@@ -9,6 +9,7 @@ import {
   onAppQuitRequested,
   quitApp,
   setWindowTitle,
+  type AudioTrackInfo,
   type FileNode,
 } from "@/lib/platform";
 import { hostStatus } from "@/lib/host";
@@ -86,6 +87,9 @@ export default function App() {
     new Set(Watched.watched)
   );
   const [currentVideo, setCurrentVideo] = useState<FileNode | null>(null);
+  const [audioTracks, setAudioTracks] = useState<AudioTrackInfo[]>([]);
+  const [selectedAudio, setSelectedAudio] = useState<number | undefined>(undefined);
+  const [activeAudio, setActiveAudio] = useState(0);
   const [autoPlayIntent, setAutoPlayIntent] = useState(true);
   const [playNonce, setPlayNonce] = useState(0);
   const [pendingWatched, setPendingWatched] = useState<FileNode | null>(null);
@@ -155,7 +159,12 @@ export default function App() {
       lastSavedRef.current = 0;
       setAutoPlayIntent(autoPlay);
       if (node.path === currentVideo?.path) setPlayNonce((n) => n + 1);
-      else setCurrentVideo(node);
+      else {
+        setAudioTracks([]);
+        setSelectedAudio(undefined);
+        setActiveAudio(0);
+        setCurrentVideo(node);
+      }
       if (compactRef.current) setSidebarCollapsed(true);
       void setWindowTitle(node.name);
       if (rootPath)
@@ -294,6 +303,14 @@ export default function App() {
   const onDuration = (seconds: number) => {
     if (currentVideo) Playback.setDuration(currentVideo.path, seconds);
   };
+
+  const handleAudioTracksChange = useCallback(
+    (tracks: AudioTrackInfo[], active: number) => {
+      setAudioTracks(tracks);
+      setActiveAudio(active);
+    },
+    []
+  );
 
   const cbRef = useRef({
     handleEnded,
@@ -721,6 +738,9 @@ export default function App() {
               compact
               playlist={playlist}
               watchedPaths={watched}
+              audioTracks={audioTracks}
+              activeAudio={activeAudio}
+              onSelectAudio={(idx) => setSelectedAudio(idx)}
               onHome={goHome}
               onExpandSidebar={() => setSidebarCollapsed(false)}
               onNext={playNext}
@@ -739,6 +759,7 @@ export default function App() {
                     ref={playerRef}
                     key={`${currentVideo.path}#${playNonce}`}
                     path={currentVideo.path}
+                    audioTrack={selectedAudio}
                     autoPlay={autoPlayIntent}
                     resumeSeconds={resumeSeconds}
                     speed={speed}
@@ -747,6 +768,7 @@ export default function App() {
                     onPlayingChange={stablePlaying}
                     onSpeedChange={stableSpeed}
                     onDuration={stableDuration}
+                    onAudioTracksChange={handleAudioTracksChange}
                   />
                   {pendingWatched && (
                     <WatchedBanner
@@ -872,6 +894,9 @@ export default function App() {
                 hasNotes={currentVideo ? noted.has(currentVideo.path) : false}
                 showDetails={showDetails}
                 sidebarCollapsed={sidebarCollapsed}
+                audioTracks={audioTracks}
+                activeAudio={activeAudio}
+                onSelectAudio={(idx) => setSelectedAudio(idx)}
                 onHome={goHome}
                 onExpandSidebar={() => sidebarPanelRef.current?.expand()}
                 onNext={playNext}
@@ -889,6 +914,7 @@ export default function App() {
                       ref={playerRef}
                       key={`${currentVideo.path}#${playNonce}`}
                       path={currentVideo.path}
+                      audioTrack={selectedAudio}
                       autoPlay={autoPlayIntent}
                       resumeSeconds={resumeSeconds}
                       speed={speed}
@@ -897,6 +923,7 @@ export default function App() {
                       onPlayingChange={stablePlaying}
                       onSpeedChange={stableSpeed}
                       onDuration={stableDuration}
+                      onAudioTracksChange={handleAudioTracksChange}
                     />
                     {pendingWatched && (
                       <WatchedBanner
