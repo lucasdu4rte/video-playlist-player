@@ -15,6 +15,45 @@ const VIDEO_EXTS: &[&str] = &[
     "mp4", "mov", "m4v", "avi", "mkv", "wmv", "ts", "mpg", "mpeg",
 ];
 
+// macOS opaque package bundles (especially Apple media libraries like
+// `TV Library.tvlibrary` inside `~/Movies`) trigger kernel-blocking TCC
+// prompts on `opendir` and never hold loose user playlists.
+const SKIP_DIR_EXTS: &[&str] = &[
+    "tvlibrary",
+    "photoslibrary",
+    "photolibrary",
+    "musiclibrary",
+    "imovielibrary",
+    "fcpbundle",
+    "app",
+    "bundle",
+    "framework",
+];
+
+fn should_skip_dir(p: &Path) -> bool {
+    if is_macos_protected_dir(p) {
+        return true;
+    }
+    p.extension()
+        .and_then(|e| e.to_str())
+        .map(|e| SKIP_DIR_EXTS.contains(&e.to_lowercase().as_str()))
+        .unwrap_or(false)
+}
+
+#[cfg(target_os = "macos")]
+fn is_macos_protected_dir(p: &Path) -> bool {
+    let Some(home) = std::env::var_os("HOME") else {
+        return false;
+    };
+    let home = PathBuf::from(home);
+    p == home.join("Movies").join("TV") || p == home.join("Music").join("Music")
+}
+
+#[cfg(not(target_os = "macos"))]
+fn is_macos_protected_dir(_p: &Path) -> bool {
+    false
+}
+
 #[derive(Serialize)]
 #[serde(rename_all = "camelCase")]
 pub(crate) struct Node {
@@ -102,6 +141,9 @@ pub(crate) fn build_tree(dir: &Path) -> Vec<Node> {
     let mut out = Vec::new();
     for (p, is_dir) in entries {
         if is_dir {
+            if should_skip_dir(&p) {
+                continue;
+            }
             let children = build_tree(&p);
             if !children.is_empty() {
                 out.push(Node {
@@ -207,4 +249,26 @@ pub fn run() {
             }
             _ => {}
         });
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use std::fs;
+    use tempfile::tempdir;
+
+    #[test]
+    fn skips_macos_media_library_bundles_during_tree_scan() {
+        let dir = tempdir().unwrap();
+        let tv_bundle = dir.path().join("TV").join("TV Library.tvlibrary");
+        fs::create_dir_all(&tv_bundle).unwrap();
+        fs::write(tv_bundle.join("hidden.mp4"), b"x").unwrap();
+        let real = dir.path().join("Format Samples");
+        fs::create_dir_all(&real).unwrap();
+        fs::write(real.join("01.mp4"), b"x").unwrap();
+
+        let nodes = build_tree(dir.path());
+        assert_eq!(nodes.len(), 1);
+        assert_eq!(nodes[0].name, "Format Samples");
+    }
 }
