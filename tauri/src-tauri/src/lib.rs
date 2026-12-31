@@ -1,3 +1,4 @@
+mod media;
 mod server;
 
 use std::cmp::Ordering;
@@ -154,6 +155,7 @@ pub fn run() {
         .invoke_handler(tauri::generate_handler![
             scan_folder,
             path_exists,
+            media::prepare_media,
             oauth_wait_code,
             server::server_start,
             server::server_stop,
@@ -163,6 +165,7 @@ pub fn run() {
             tunnel::tunnel_start,
             tunnel::tunnel_stop,
         ])
+        .register_asynchronous_uri_scheme_protocol("stream", media::protocol)
         .build(tauri::generate_context!())
         .expect("error while building tauri application")
         .run(|app, event| {

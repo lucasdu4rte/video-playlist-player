@@ -1,4 +1,4 @@
-import type { ReactNode } from "react";
+import { useEffect, useRef, type ReactNode } from "react";
 import {
   Home as HomeIcon,
   ChevronRight,
@@ -7,8 +7,12 @@ import {
   SkipForward,
   StickyNote,
   PlaySquare,
+  FileVideo2,
+  Play,
+  Check,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
+import { Switch } from "@/components/ui/switch";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { Playback } from "@/lib/store";
 import type { FileNode } from "@/lib/platform";
@@ -35,16 +39,136 @@ type Props = {
   showingNotes: boolean;
   showDetails: boolean;
   sidebarCollapsed: boolean;
+  compact?: boolean;
+  playlist?: FileNode[];
+  watchedPaths?: Set<string>;
   onHome: () => void;
   onExpandSidebar: () => void;
   onNext: () => void;
   onToggleAutoplay: () => void;
   onToggleNotes: () => void;
   onToggleDetails: () => void;
+  onPlay?: (node: FileNode) => void;
   children: ReactNode;
 };
 
 export function PlayerArea(props: Props) {
+  if (props.compact) return <CompactPlayerArea {...props} />;
+  return <DesktopPlayerArea {...props} />;
+}
+
+function CompactPlayerArea(props: Props) {
+  const { video } = props;
+  const playlist = props.playlist ?? [];
+  const currentRef = useRef<HTMLButtonElement | null>(null);
+
+  useEffect(() => {
+    currentRef.current?.scrollIntoView({ block: "nearest" });
+  }, [video?.path]);
+
+  return (
+    <div className="flex h-full w-full min-h-0 min-w-0 flex-col">
+      <div className="relative aspect-video w-full shrink-0 bg-black">
+        {video ? (
+          props.children
+        ) : (
+          <div className="flex h-full flex-col items-center justify-center gap-2 bg-card px-4 text-center text-muted-foreground">
+            <PlaySquare className="size-11 opacity-40" />
+            <div className="text-base font-semibold text-foreground">
+              No video selected
+            </div>
+          </div>
+        )}
+      </div>
+
+      {video && (
+        <div className="flex shrink-0 flex-col gap-3 px-4 pt-4">
+          <div className="min-w-0">
+            <h1 className="truncate text-xl font-semibold tracking-[-0.03em]">
+              {video.name}
+            </h1>
+            <p className="mt-1 text-xs text-muted-foreground">
+              {formatTime(Playback.duration(video.path)) ?? "—"}
+              <span className="mx-2 opacity-50">·</span>
+              {props.watched ? "Watched" : "Not finished"}
+            </p>
+          </div>
+          <div className="flex flex-wrap items-center gap-2">
+            <div className="inline-flex h-8 items-center gap-2 rounded-md border bg-background px-2.5 text-xs shadow-xs dark:border-input dark:bg-input/30">
+              <SkipForward className="size-[15px]" />
+              Autoplay
+              <Switch
+                size="sm"
+                checked={props.autoplayNext}
+                onCheckedChange={() => props.onToggleAutoplay()}
+                aria-label="Autoplay"
+              />
+            </div>
+            <Button
+              variant="outline"
+              size="sm"
+              onClick={props.onToggleNotes}
+              className={cn(
+                "text-xs",
+                props.showingNotes && "border-primary/50 text-primary"
+              )}
+            >
+              <StickyNote className="size-[15px]" /> Notes
+              {props.hasNotes && (
+                <span className="ml-1 size-1.5 rounded-full bg-primary" />
+              )}
+            </Button>
+            {props.nextVideo && (
+              <Button
+                variant="outline"
+                size="sm"
+                className="text-xs"
+                onClick={props.onNext}
+              >
+                Next <SkipForward className="size-[15px]" />
+              </Button>
+            )}
+          </div>
+        </div>
+      )}
+
+      <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+        {playlist.map((item) => {
+          const current = item.path === video?.path;
+          const done = props.watchedPaths?.has(item.path) ?? false;
+          return (
+            <button
+              key={item.path}
+              ref={current ? currentRef : undefined}
+              type="button"
+              onClick={() => props.onPlay?.(item)}
+              className={cn(
+                "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-sm",
+                current
+                  ? "bg-primary-soft text-foreground"
+                  : "text-muted-foreground hover:bg-accent hover:text-foreground"
+              )}
+            >
+              {current ? (
+                <Play className="size-4 shrink-0 text-primary" />
+              ) : done ? (
+                <Check className="size-4 shrink-0 text-success" />
+              ) : (
+                <FileVideo2 className="size-4 shrink-0" />
+              )}
+              <MiddleTruncate text={item.name} className="min-w-0 flex-1" />
+              <span className="shrink-0 text-xs text-muted-foreground">
+                {formatTime(Playback.duration(item.path)) ?? ""}
+              </span>
+            </button>
+          );
+        })}
+      </div>
+    </div>
+  );
+}
+
+function DesktopPlayerArea(props: Props) {
   const { video } = props;
   const showDetails = Boolean(video) && props.showDetails;
   const lastFolder = props.folderTrail.at(-1);

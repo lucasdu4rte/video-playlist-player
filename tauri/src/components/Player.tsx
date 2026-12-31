@@ -1,5 +1,5 @@
 import { useEffect, useImperativeHandle, useRef, useState, type Ref } from "react";
-import { Play, Pause, ChevronsRight, ChevronsLeft, CloudOff, FileX } from "lucide-react";
+import { Play, Pause, ChevronsRight, ChevronsLeft, CloudOff, FileX, FileWarning } from "lucide-react";
 import {
   MediaPlayer,
   MediaProvider,
@@ -24,6 +24,8 @@ function mimeFor(path: string) {
       return "video/mp4";
     case "webm":
       return "video/webm";
+    case "m3u8":
+      return "application/vnd.apple.mpegurl";
     case "ogg":
     case "ogv":
       return "video/ogg";
@@ -38,7 +40,9 @@ type Source =
   | { status: "failed"; reason: MediaFailure };
 
 function failureOf(error: unknown): MediaFailure {
-  return error instanceof MediaUnavailableError ? error.reason : "offline";
+  if (error instanceof MediaUnavailableError) return error.reason;
+  if (error instanceof Error && /missing/i.test(error.message)) return "missing";
+  return "unplayable";
 }
 
 const FAILURE_COPY = {
@@ -51,6 +55,11 @@ const FAILURE_COPY = {
     icon: FileX,
     title: "This video is no longer on the owner's computer.",
     body: "It was moved or deleted after the library was last scanned.",
+  },
+  unplayable: {
+    icon: FileWarning,
+    title: "This video could not be played.",
+    body: "The file is too large to open as-is, or this format is not supported here.",
   },
 } as const;
 
@@ -144,7 +153,14 @@ export function Player({
     );
   }
   if (source.status === "resolving") {
-    return <div className="h-full w-full" aria-busy="true" />;
+    return (
+      <div
+        className="flex h-full w-full items-center justify-center bg-card text-sm text-muted-foreground"
+        aria-busy="true"
+      >
+        Preparing video…
+      </div>
+    );
   }
   const { src } = source;
 
@@ -159,6 +175,8 @@ export function Player({
         src={type ? { src, type } : src}
         autoPlay={autoPlay}
         playsInline
+        preferNativeHLS
+        streamType="on-demand"
         playbackRate={speed}
         onLoadedMetadata={() => {
           const p = playerRef.current;
@@ -173,6 +191,7 @@ export function Player({
         }}
         onTimeUpdate={({ currentTime }) => onProgress(currentTime)}
         onEnded={onEnded}
+        onError={() => setSource({ status: "failed", reason: "unplayable" })}
         onPlay={() => {
           onPlayingChange(true);
           // Skip the autoplay that starts each video — only echo user toggles.

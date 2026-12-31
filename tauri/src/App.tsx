@@ -30,6 +30,7 @@ import {
   searchTree,
   videoAfter,
   videoBefore,
+  videosInOrder,
 } from "@/lib/tree";
 import { AppHeader } from "@/components/AppHeader";
 import { Home } from "@/components/Home";
@@ -570,6 +571,8 @@ export default function App() {
     [roots]
   );
   const nextVideo = currentVideo ? videoAfter(roots, currentVideo) : null;
+  const playlist = useMemo(() => videosInOrder(visibleRoots), [visibleRoots]);
+  const compactPlayer = compact && hasOpenedFolder && sidebarCollapsed && currentVideo !== null;
   const hasNext = pendingWatched ? Boolean(videoAfter(roots, pendingWatched)) : false;
   const resumeSeconds =
     currentVideo && autoPlayIntent ? Watched.getProgress(currentVideo.path) ?? 0 : 0;
@@ -599,12 +602,14 @@ export default function App() {
         account={account}
         onSignIn={() => setSigningIn(true)}
         hostOffline={mode === "web" && hostOffline}
+        title={compactPlayer ? folderTrailFor(currentVideo).at(-1) ?? rootName : undefined}
+        onShowLibrary={compactPlayer ? () => setSidebarCollapsed(false) : undefined}
       />
 
       {!hasOpenedFolder ? (
         homeScreen
       ) : compact ? (
-        <div className="relative flex min-h-0 flex-1">
+        <div className="relative flex min-h-0 min-w-0 flex-1">
           {sidebarCollapsed && currentVideo ? (
             <PlayerArea
               video={currentVideo}
@@ -616,9 +621,13 @@ export default function App() {
               hasNotes={currentVideo ? noted.has(currentVideo.path) : false}
               showDetails={showDetails}
               sidebarCollapsed={sidebarCollapsed}
+              compact
+              playlist={playlist}
+              watchedPaths={watched}
               onHome={goHome}
               onExpandSidebar={() => setSidebarCollapsed(false)}
               onNext={playNext}
+              onPlay={handleVideoTap}
               onToggleAutoplay={() => setAutoplayNext((v) => !v)}
               onToggleNotes={toggleNotes}
               onToggleDetails={() => {

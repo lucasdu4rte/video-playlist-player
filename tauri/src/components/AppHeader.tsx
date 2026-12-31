@@ -1,4 +1,4 @@
-import { CircleHelp, Settings2, ChevronLeft, CloudOff } from "lucide-react";
+import { CircleHelp, Settings2, ChevronLeft, CloudOff, ListVideo } from "lucide-react";
 import { isTauri } from "@/lib/platform";
 import { Button } from "@/components/ui/button";
 import {
@@ -20,6 +20,8 @@ type Props = {
   account: Account | null;
   onSignIn: () => void;
   hostOffline?: boolean;
+  title?: string;
+  onShowLibrary?: () => void;
 };
 
 export function AppHeader({
@@ -29,6 +31,8 @@ export function AppHeader({
   account,
   onSignIn,
   hostOffline,
+  title,
+  onShowLibrary,
 }: Props) {
   return (
     <header
@@ -74,7 +78,7 @@ export function AppHeader({
         <span className="grid size-6 shrink-0 place-items-center rounded-[7px] bg-primary text-sm font-bold text-primary-foreground">
           V
         </span>
-        <span className="truncate font-bold">Video Playlist Player</span>
+        <span className="truncate font-bold">{title ?? "Video Playlist Player"}</span>
         <span className="hidden shrink-0 text-xs text-muted-foreground md:inline">
           v{__APP_VERSION__}
         </span>
@@ -82,6 +86,22 @@ export function AppHeader({
 
       <div className="flex items-center justify-end gap-0.5 sm:gap-1">
         <SharingControl />
+        {onShowLibrary && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={onShowLibrary}
+                aria-label="Show library"
+                className="text-muted-foreground"
+              >
+                <ListVideo className="size-[18px]" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Show library</TooltipContent>
+          </Tooltip>
+        )}
         <AccountMenu account={account} onSignIn={onSignIn} />
         <Tooltip>
           <TooltipTrigger asChild>
