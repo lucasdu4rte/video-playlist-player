@@ -22,13 +22,12 @@ import {
   ContextMenuTrigger,
 } from "@/components/ui/context-menu";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
+import { COLLAPSE_TRANSITION, EASE_OUT } from "@/lib/motion";
 import { mode, revealInFinder, type FileNode } from "@/lib/platform";
 import { countVideos, subtreeHasUnwatched } from "@/lib/tree";
 import { cn } from "@/lib/utils";
 
 const IS_MAC = navigator.platform.toLowerCase().includes("mac");
-const TREE_TRANSITION = { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const };
-const ACTIVE_PILL_SPRING = { type: "spring" as const, stiffness: 460, damping: 36 };
 
 type Props = {
   rootName: string;
@@ -133,11 +132,11 @@ export function Sidebar(props: Props) {
           </div>
         </div>
       ) : (
-        <div className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
+        <motion.div layoutScroll className="-mx-1 min-h-0 flex-1 overflow-y-auto px-1">
           {props.roots.map((node) => (
             <Row key={node.path} node={node} depth={0} {...props} />
           ))}
-        </div>
+        </motion.div>
       )}
 
       <div className="mt-2 flex items-center gap-2 border-t px-1.5 pt-4 text-[11px] text-muted-foreground">
@@ -186,7 +185,7 @@ function Row({ node, depth, ...props }: Props & { node: FileNode; depth: number 
               initial={{ height: 0, opacity: 0 }}
               animate={{ height: "auto", opacity: 1 }}
               exit={{ height: 0, opacity: 0 }}
-              transition={TREE_TRANSITION}
+              transition={COLLAPSE_TRANSITION}
               className="overflow-hidden"
             >
               <div className="ml-3.5 border-l pl-2">
@@ -214,13 +213,17 @@ function Row({ node, depth, ...props }: Props & { node: FileNode; depth: number 
             playing && "text-foreground hover:bg-transparent"
           )}
         >
-          {playing && (
-            <motion.span
-              layoutId="sidebar-active-video"
-              transition={ACTIVE_PILL_SPRING}
-              className="pointer-events-none absolute inset-0 rounded-md bg-primary-soft"
-            />
-          )}
+          <AnimatePresence initial={false}>
+            {playing && (
+              <motion.span
+                initial={{ opacity: 0, scale: 0.98 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.98 }}
+                transition={{ duration: 0.16, ease: EASE_OUT }}
+                className="pointer-events-none absolute inset-0 rounded-md bg-primary-soft"
+              />
+            )}
+          </AnimatePresence>
           <FileVideo2 className="relative z-10 size-[15px] shrink-0" />
           <MiddleTruncate text={node.name} className={cn("relative z-10 flex-1", playing && "font-semibold")} />
           {props.noted.has(node.path) && (

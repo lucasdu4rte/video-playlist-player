@@ -6,12 +6,12 @@ import { Button } from "@/components/ui/button";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { signOut } from "@/lib/auth";
 import { webRoot } from "@/lib/libraryPath";
+import { CARD_SPRING, staggerDelay } from "@/lib/motion";
 import { Watched } from "@/lib/store";
 import { listWebLibraries, type WebLibrary } from "@/lib/webLibrary";
 import { cn } from "@/lib/utils";
 
 const REFRESH_INTERVAL_MS = 30_000;
-const CARD_SPRING = { type: "spring" as const, stiffness: 420, damping: 30 };
 
 type Listing =
   | { status: "loading" }
@@ -141,7 +141,7 @@ function ListingBody({
           key={library.id}
           fade
           slide={{ direction: "up", offset: 12 }}
-          delay={Math.min(index * 45, 225)}
+          delay={staggerDelay(index)}
         >
           <LibraryCard
             library={library}

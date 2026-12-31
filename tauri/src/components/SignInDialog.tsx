@@ -1,4 +1,5 @@
-import { useState, type FormEvent } from "react";
+import { useEffect, useState, type FormEvent } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -9,6 +10,7 @@ import {
 } from "@/components/ui/dialog";
 import { Input } from "@/components/ui/input";
 import { sendEmailCode, signInWithGoogle, verifyEmailCode } from "@/lib/auth";
+import { STEP_TRANSITION } from "@/lib/motion";
 
 type Props = {
   open: boolean;
@@ -24,12 +26,14 @@ export function SignInDialog({ open, onOpenChange }: Props) {
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
-  const close = () => {
-    onOpenChange(false);
+  useEffect(() => {
+    if (!open) return;
     setCodeSentTo(null);
     setCode("");
     setError(null);
-  };
+  }, [open]);
+
+  const close = () => onOpenChange(false);
 
   const run = async (task: () => Promise<unknown>, onSuccess: () => void) => {
     setBusy(true);
@@ -57,7 +61,7 @@ export function SignInDialog({ open, onOpenChange }: Props) {
   };
 
   return (
-    <Dialog open={open} onOpenChange={(next) => (next ? onOpenChange(true) : close())}>
+    <Dialog open={open} onOpenChange={onOpenChange}>
       <DialogContent className="sm:max-w-sm">
         <DialogHeader>
           <DialogTitle>Sign in</DialogTitle>
@@ -70,49 +74,76 @@ export function SignInDialog({ open, onOpenChange }: Props) {
           Continue with Google
         </Button>
 
-        {codeSentTo === null ? (
-          <form className="flex flex-col gap-2" onSubmit={requestCode}>
-            <Input
-              type="email"
-              required
-              autoComplete="email"
-              placeholder="you@example.com"
-              aria-label="Email"
-              value={email}
-              onChange={(e) => setEmail(e.target.value)}
-            />
-            <Button type="submit" disabled={busy}>
-              Email me a code
-            </Button>
-          </form>
-        ) : (
-          <form className="flex flex-col gap-2" onSubmit={submitCode}>
-            <p className="text-sm text-muted-foreground">
-              Enter the code sent to {codeSentTo}.
-            </p>
-            <Input
-              required
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              pattern="[0-9]+"
-              aria-label="Sign-in code"
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-            />
-            <Button type="submit" disabled={busy}>
-              Verify
-            </Button>
-            <Button type="button" variant="ghost" onClick={() => setCodeSentTo(null)}>
-              Use a different email
-            </Button>
-          </form>
-        )}
+        <AnimatePresence mode="wait" initial={false}>
+          {codeSentTo === null ? (
+            <motion.form
+              key="email-step"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={STEP_TRANSITION}
+              className="flex flex-col gap-2"
+              onSubmit={requestCode}
+            >
+              <Input
+                type="email"
+                required
+                autoComplete="email"
+                placeholder="you@example.com"
+                aria-label="Email"
+                value={email}
+                onChange={(e) => setEmail(e.target.value)}
+              />
+              <Button type="submit" disabled={busy}>
+                Email me a code
+              </Button>
+            </motion.form>
+          ) : (
+            <motion.form
+              key="code-step"
+              initial={{ opacity: 0, y: 6 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -6 }}
+              transition={STEP_TRANSITION}
+              className="flex flex-col gap-2"
+              onSubmit={submitCode}
+            >
+              <p className="text-sm text-muted-foreground">
+                Enter the code sent to {codeSentTo}.
+              </p>
+              <Input
+                required
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                pattern="[0-9]+"
+                aria-label="Sign-in code"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+              />
+              <Button type="submit" disabled={busy}>
+                Verify
+              </Button>
+              <Button type="button" variant="ghost" onClick={() => setCodeSentTo(null)}>
+                Use a different email
+              </Button>
+            </motion.form>
+          )}
+        </AnimatePresence>
 
-        {error && (
-          <p role="alert" className="text-sm text-destructive">
-            {error}
-          </p>
-        )}
+        <AnimatePresence>
+          {error && (
+            <motion.p
+              role="alert"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={STEP_TRANSITION}
+              className="text-sm text-destructive"
+            >
+              {error}
+            </motion.p>
+          )}
+        </AnimatePresence>
       </DialogContent>
     </Dialog>
   );

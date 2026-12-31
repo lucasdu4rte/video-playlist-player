@@ -22,12 +22,10 @@ import {
 } from "@/components/ui/dropdown-menu";
 import { Switch } from "@/components/ui/switch";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
+import { ACTIVE_PILL_SPRING, COLLAPSE_TRANSITION } from "@/lib/motion";
 import { Playback } from "@/lib/store";
 import type { AudioTrackInfo, FileNode } from "@/lib/platform";
 import { cn } from "@/lib/utils";
-
-const ACTIVE_ROW_SPRING = { type: "spring" as const, stiffness: 460, damping: 36 };
-const DETAILS_TRANSITION = { duration: 0.2, ease: [0.22, 1, 0.36, 1] as const };
 
 function formatTime(seconds?: number) {
   if (!seconds || !Number.isFinite(seconds)) return null;
@@ -157,7 +155,10 @@ function CompactPlayerArea(props: Props) {
         </div>
       )}
 
-      <div className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-[max(1rem,env(safe-area-inset-bottom))]">
+      <motion.div
+        layoutScroll
+        className="mt-3 min-h-0 flex-1 overflow-y-auto px-2 pb-[max(1rem,env(safe-area-inset-bottom))]"
+      >
         {playlist.map((item) => {
           const current = item.path === video?.path;
           const done = props.watchedPaths?.has(item.path) ?? false;
@@ -177,7 +178,7 @@ function CompactPlayerArea(props: Props) {
               {current && (
                 <motion.span
                   layoutId="compact-active-video"
-                  transition={ACTIVE_ROW_SPRING}
+                  transition={ACTIVE_PILL_SPRING}
                   className="pointer-events-none absolute inset-0 rounded-lg bg-primary-soft"
                 />
               )}
@@ -195,7 +196,7 @@ function CompactPlayerArea(props: Props) {
             </button>
           );
         })}
-      </div>
+      </motion.div>
     </div>
   );
 }
@@ -290,7 +291,7 @@ function DesktopPlayerArea(props: Props) {
             initial={{ height: 0, opacity: 0 }}
             animate={{ height: "auto", opacity: 1 }}
             exit={{ height: 0, opacity: 0 }}
-            transition={DETAILS_TRANSITION}
+            transition={COLLAPSE_TRANSITION}
             className="flex-none overflow-hidden"
           >
             <div className="flex flex-none flex-col gap-4 px-0.5 pb-4 pt-5 sm:flex-row sm:items-end sm:justify-between sm:gap-5 sm:pb-5 sm:pt-6">

@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useEffect, useRef, useState } from "react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -19,6 +19,13 @@ type Props = {
 
 export function LinkLibraryDialog({ request, onClose }: Props) {
   const [busy, setBusy] = useState(false);
+  const lastRequestRef = useRef<LinkRequest | null>(null);
+  if (request) lastRequestRef.current = request;
+  const displayed = request ?? lastRequestRef.current;
+
+  useEffect(() => {
+    setBusy(false);
+  }, [request?.path]);
 
   const choose = async (libraryId: string | null) => {
     if (!request) return;
@@ -49,11 +56,11 @@ export function LinkLibraryDialog({ request, onClose }: Props) {
         <DialogHeader>
           <DialogTitle>Link existing library?</DialogTitle>
           <DialogDescription>
-            Sync progress and notes for “{request?.name}” with another device.
+            Sync progress and notes for “{displayed?.name}” with another device.
           </DialogDescription>
         </DialogHeader>
         <div className="flex flex-col gap-2">
-          {request?.candidates.map((library) => (
+          {displayed?.candidates.map((library) => (
             <Button
               key={library.id}
               variant="outline"

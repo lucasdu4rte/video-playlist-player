@@ -99,10 +99,11 @@ export function WebGate({ children }: { children: ReactNode }) {
 
   if (gate.kind === "ready") return <>{children}</>;
   if (gate.kind === "signedOut") return <SignInScreen />;
-  if (gate.kind === "checking") return <GateMessage title="Checking your account…" />;
+  if (gate.kind === "checking") return <GateMessage key="checking" title="Checking your account…" />;
   if (gate.kind === "unreachable") {
     return (
       <GateMessage
+        key="unreachable"
         title="Couldn't connect"
         body="Check your internet and try again."
         action={<Button onClick={() => void runCheck()}>Try again</Button>}
@@ -111,6 +112,7 @@ export function WebGate({ children }: { children: ReactNode }) {
   }
   return (
     <GateMessage
+      key="notInvited"
       title="You need an invite"
       body={`Ask the owner to invite ${gate.account.email}.`}
       action={

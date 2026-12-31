@@ -5,13 +5,12 @@ import { AppLogo } from "@/components/AppLogo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { verifyEmailCode } from "@/lib/auth";
+import { STEP_TRANSITION } from "@/lib/motion";
 import { sendEmailLink, signInWithGoogleRedirect } from "@/lib/webAuth";
 
 function redirectError(): string | null {
   return new URLSearchParams(window.location.search).get("error_description");
 }
-
-const STEP_TRANSITION = { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const };
 
 export function SignInScreen() {
   const [email, setEmail] = useState("");
@@ -41,7 +40,7 @@ export function SignInScreen() {
       await sendEmailLink(address);
       setSentTo(address);
       setCode("");
-    }, "Couldn't send the email. Check the address and try again.");
+    }, "Couldn’t send email. Check the address and try again.");
   };
 
   const verifyCode = (event: FormEvent) => {
@@ -49,7 +48,7 @@ export function SignInScreen() {
     if (!sentTo) return;
     void attempt(
       () => verifyEmailCode(sentTo, code.trim()),
-      "That code didn't work. Check it or send a new email."
+      "Invalid code. Try again or request a new email."
     );
   };
 
@@ -83,8 +82,7 @@ export function SignInScreen() {
               className="flex flex-col gap-3"
             >
               <p className="text-sm">
-                Check your email. Open the link we sent to {sentTo}, or type the
-                6-digit code.
+                Open the link sent to {sentTo} or enter the 6-digit code.
               </p>
               <Input
                 value={code}

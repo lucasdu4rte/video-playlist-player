@@ -1,5 +1,5 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
-import { AnimatePresence, motion } from "motion/react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { motion } from "motion/react";
 import { Effect } from "@animate-ui/react/primitives/effects/effect";
 import {
   FolderOpen,
@@ -27,7 +27,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DropOverlay } from "@/components/DropOverlay";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
+import { CARD_SPRING, EASE_OUT, staggerDelay } from "@/lib/motion";
 import { pathExists, revealInFinder } from "@/lib/platform";
 import {
   onWebLibraries,
@@ -48,8 +50,6 @@ const rtf = new Intl.RelativeTimeFormat(undefined, {
   style: "long",
   numeric: "auto",
 });
-
-const CARD_SPRING = { type: "spring" as const, stiffness: 420, damping: 30 };
 
 function relativeDate(ts: number) {
   const diff = (ts - Date.now()) / 1000;
@@ -107,6 +107,9 @@ export function Home({
   signedIn,
 }: Props) {
   const [dialog, setDialog] = useState<DialogState>(null);
+  const lastDialogRef = useRef<DialogState>(null);
+  if (dialog) lastDialogRef.current = dialog;
+  const displayedDialog = dialog ?? lastDialogRef.current;
   const [togglingWeb, setTogglingWeb] = useState<Set<string>>(() => new Set());
   const [shareError, setShareError] = useState<string | null>(null);
   const account = useSyncExternalStore(subscribeSharing, sharingAccount);
@@ -207,7 +210,7 @@ export function Home({
                 key={folder.id}
                 fade
                 slide={{ direction: "up", offset: 12 }}
-                delay={Math.min(index * 45, 225)}
+                delay={staggerDelay(index)}
               >
                 <RecentCard
                   folder={folder}
@@ -226,7 +229,7 @@ export function Home({
           <Effect
             fade
             slide={{ direction: "up", offset: 12 }}
-            delay={Math.min(folders.length * 45, 225)}
+            delay={staggerDelay(folders.length)}
           >
             <motion.button
               onClick={onOpenFolder}
@@ -257,26 +260,16 @@ export function Home({
         )}
       </div>
 
-      <AnimatePresence>
-        {dropping && (
-          <motion.div
-            initial={{ opacity: 0, scale: 0.99 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.99 }}
-            transition={{ duration: 0.15 }}
-            className="pointer-events-none fixed inset-2 z-40 rounded-xl border-2 border-dashed border-primary"
-          />
-        )}
-      </AnimatePresence>
+      <DropOverlay visible={dropping} />
 
       <Dialog open={!!dialog} onOpenChange={(o) => !o && setDialog(null)}>
         <DialogContent>
-          {dialog?.kind === "unavailable" && (
+          {displayedDialog?.kind === "unavailable" && (
             <>
               <DialogHeader>
                 <DialogTitle>Folder unavailable</DialogTitle>
                 <DialogDescription>
-                  “{dialog.folder.name}” was moved, deleted, or disconnected.
+                  “{displayedDialog.folder.name}” was moved, deleted, or disconnected.
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>
@@ -285,19 +278,19 @@ export function Home({
                 </Button>
                 <Button
                   variant="destructive"
-                  onClick={() => requestRemove(dialog.folder)}
+                  onClick={() => requestRemove(displayedDialog.folder)}
                 >
                   Remove
                 </Button>
               </DialogFooter>
             </>
           )}
-          {dialog?.kind === "confirm" && (
+          {displayedDialog?.kind === "confirm" && (
             <>
               <DialogHeader>
-                <DialogTitle>Remove “{dialog.candidate.folder.name}”?</DialogTitle>
+                <DialogTitle>Remove “{displayedDialog.candidate.folder.name}”?</DialogTitle>
                 <DialogDescription>
-                  {removalMessage(dialog.candidate, signedIn)}
+                  {removalMessage(displayedDialog.candidate, signedIn)}
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>
@@ -306,7 +299,7 @@ export function Home({
                 </Button>
                 <Button
                   variant="destructive"
-                  onClick={() => performRemove(dialog.candidate.folder)}
+                  onClick={() => performRemove(displayedDialog.candidate.folder)}
                 >
                   Remove
                 </Button>
@@ -389,13 +382,14 @@ function RecentCard({
       <ContextMenuTrigger asChild>
         <motion.div
           whileHover={{ y: -2 }}
-          whileTap={{ scale: 0.985 }}
           transition={CARD_SPRING}
           className="group relative"
         >
-          <button
+          <motion.button
             onClick={onOpen}
             title={folder.path}
+            whileTap={{ scale: 0.985 }}
+            transition={CARD_SPRING}
             className={cn(
               "relative w-full rounded-xl border bg-card p-[18px] text-left transition-colors hover:border-primary/50",
               !available && "opacity-55"
@@ -424,11 +418,13 @@ function RecentCard({
               </span>
             </div>
             <ChevronRight className="absolute bottom-5 right-5 size-[18px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-          </button>
+          </motion.button>
 
           {canShare && (
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.95 }}
+              transition={CARD_SPRING}
               disabled={togglingWeb || (!available && !onWeb)}
               onClick={() => onToggleWeb(!onWeb)}
               title={onWeb ? "Available on web — click to stop sharing" : "Click to make available on web"}
@@ -446,7 +442,7 @@ function RecentCard({
                 <Globe className="size-3" />
               )}
               <span>{onWeb ? "On web" : "Share on web"}</span>
-            </button>
+            </motion.button>
           )}
         </motion.div>
       </ContextMenuTrigger>
@@ -513,7 +509,7 @@ function ContinueCard({
             className="block h-full rounded-full bg-primary"
             initial={{ width: 0 }}
             animate={{ width: `${done ? 100 : pct}%` }}
-            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+            transition={{ duration: 0.45, ease: EASE_OUT }}
           />
         </span>
       </span>
