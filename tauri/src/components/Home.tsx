@@ -5,6 +5,8 @@ import {
   ChevronRight,
   AlertTriangle,
   Play,
+  Globe,
+  Loader2,
 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -101,13 +103,27 @@ export function Home({
   signedIn,
 }: Props) {
   const [dialog, setDialog] = useState<DialogState>(null);
+  const [togglingWeb, setTogglingWeb] = useState<Set<string>>(() => new Set());
+  const [shareError, setShareError] = useState<string | null>(null);
   const account = useSyncExternalStore(subscribeSharing, sharingAccount);
   const shared = useSyncExternalStore(subscribeSharing, onWebLibraries);
 
   const toggleWeb = (folder: RecentFolder, value: boolean) => {
-    setOnWeb(Recents.libraryIdFor(folder.path), value).catch((e) =>
-      console.error("toggle web access failed", e)
-    );
+    const id = Recents.libraryIdFor(folder.path);
+    setShareError(null);
+    setTogglingWeb((prev) => new Set(prev).add(id));
+    setOnWeb(id, value)
+      .catch((e) => {
+        console.error("toggle web access failed", e);
+        setShareError(`Could not update web access for “${folder.name}”.`);
+      })
+      .finally(() => {
+        setTogglingWeb((prev) => {
+          const next = new Set(prev);
+          next.delete(id);
+          return next;
+        });
+      });
   };
 
   const folders = Recents.folders;
@@ -133,6 +149,10 @@ export function Home({
   };
 
   const performRemove = (folder: RecentFolder) => {
+    const id = Recents.libraryIdFor(folder.path);
+    if (account && shared.has(id)) {
+      setOnWeb(id, false).catch((e) => console.error("unshare removed folder failed", e));
+    }
     Watched.removeAll(folder.path);
     Notes.removeAll(folder.path);
     Playback.clearLastPlayedUnder(folder.path);
@@ -175,19 +195,29 @@ export function Home({
           }
         />
 
+        {shareError && (
+          <p role="alert" className="mb-4 text-sm text-destructive">
+            {shareError}
+          </p>
+        )}
+
         <div className="grid gap-4 sm:grid-cols-2">
-          {folders.map((folder) => (
-            <RecentCard
-              key={folder.id}
-              folder={folder}
-              canShare={account !== null}
-              onWeb={shared.has(Recents.libraryIdFor(folder.path))}
-              onOpen={() => void openFolder(folder)}
-              onReveal={() => void revealInFinder(folder.path)}
-              onRemove={() => requestRemove(folder)}
-              onToggleWeb={(value) => toggleWeb(folder, value)}
-            />
-          ))}
+          {folders.map((folder) => {
+            const id = Recents.libraryIdFor(folder.path);
+            return (
+              <RecentCard
+                key={folder.id}
+                folder={folder}
+                canShare={account !== null}
+                onWeb={shared.has(id)}
+                togglingWeb={togglingWeb.has(id)}
+                onOpen={() => void openFolder(folder)}
+                onReveal={() => void revealInFinder(folder.path)}
+                onRemove={() => requestRemove(folder)}
+                onToggleWeb={(value) => toggleWeb(folder, value)}
+              />
+            );
+          })}
 
           <button
             onClick={onOpenFolder}
@@ -319,6 +349,7 @@ function RecentCard({
   folder,
   canShare,
   onWeb,
+  togglingWeb,
   onOpen,
   onReveal,
   onRemove,
@@ -327,6 +358,7 @@ function RecentCard({
   folder: RecentFolder;
   canShare: boolean;
   onWeb: boolean;
+  togglingWeb: boolean;
   onOpen: () => void;
   onReveal: () => void;
   onRemove: () => void;
@@ -347,38 +379,63 @@ function RecentCard({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <button
-          onClick={onOpen}
-          title={folder.path}
-          className={cn(
-            "group relative rounded-xl border bg-card p-[18px] text-left transition-all hover:-translate-y-0.5 hover:border-primary/50",
-            !available && "opacity-55"
-          )}
-        >
-          <div
+        <div className="group relative">
+          <button
+            onClick={onOpen}
+            title={folder.path}
             className={cn(
-              "relative grid h-[150px] place-items-center rounded-lg",
-              available ? "bg-primary-soft text-primary" : "bg-accent text-muted-foreground"
+              "relative w-full rounded-xl border bg-card p-[18px] text-left transition-all hover:-translate-y-0.5 hover:border-primary/50",
+              !available && "opacity-55"
             )}
           >
-            <FolderOpen className="size-14" strokeWidth={1.4} />
-            {watched > 0 && (
-              <span className="absolute right-3 top-3 rounded-md bg-background/80 px-2.5 py-1.5 text-[11px] text-muted-foreground">
-                {watched} watched
+            <div
+              className={cn(
+                "relative grid h-[150px] place-items-center rounded-lg",
+                available ? "bg-primary-soft text-primary" : "bg-accent text-muted-foreground"
+              )}
+            >
+              <FolderOpen className="size-14" strokeWidth={1.4} />
+              {watched > 0 && (
+                <span className="absolute right-3 top-3 rounded-md bg-background/80 px-2.5 py-1.5 text-[11px] text-muted-foreground">
+                  {watched} watched
+                </span>
+              )}
+              {!available && (
+                <AlertTriangle className="absolute bottom-3 left-3 size-4 text-amber-500" />
+              )}
+            </div>
+            <div className="mt-4 flex flex-col gap-1.5">
+              <MiddleTruncate text={folder.name} className="text-base font-semibold" />
+              <span className="truncate text-[13px] text-muted-foreground">
+                {relativeDate(folder.lastOpenedAt)}
               </span>
-            )}
-            {!available && (
-              <AlertTriangle className="absolute left-3 top-3 size-4 text-amber-500" />
-            )}
-          </div>
-          <div className="mt-4 flex flex-col gap-1.5">
-            <MiddleTruncate text={folder.name} className="text-base font-semibold" />
-            <span className="truncate text-[13px] text-muted-foreground">
-              {relativeDate(folder.lastOpenedAt)}
-            </span>
-          </div>
-          <ChevronRight className="absolute bottom-5 right-5 size-[18px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-        </button>
+            </div>
+            <ChevronRight className="absolute bottom-5 right-5 size-[18px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
+          </button>
+
+          {canShare && (
+            <button
+              type="button"
+              disabled={togglingWeb || (!available && !onWeb)}
+              onClick={() => onToggleWeb(!onWeb)}
+              title={onWeb ? "Available on web — click to stop sharing" : "Click to make available on web"}
+              aria-pressed={onWeb}
+              className={cn(
+                "absolute left-7 top-7 z-10 flex items-center gap-1.5 rounded-md border px-2 py-1 text-[11px] font-medium backdrop-blur-sm transition-colors disabled:opacity-50",
+                onWeb
+                  ? "border-primary/40 bg-background/90 text-primary hover:bg-background"
+                  : "border-transparent bg-background/70 text-muted-foreground hover:border-border hover:bg-background/90 hover:text-foreground"
+              )}
+            >
+              {togglingWeb ? (
+                <Loader2 className="size-3 animate-spin" />
+              ) : (
+                <Globe className="size-3" />
+              )}
+              <span>{onWeb ? "On web" : "Share on web"}</span>
+            </button>
+          )}
+        </div>
       </ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuItem disabled={!available} onClick={onOpen}>
@@ -390,7 +447,7 @@ function RecentCard({
         {canShare && (
           <ContextMenuCheckboxItem
             checked={onWeb}
-            disabled={!available && !onWeb}
+            disabled={togglingWeb || (!available && !onWeb)}
             onCheckedChange={onToggleWeb}
           >
             Available on web

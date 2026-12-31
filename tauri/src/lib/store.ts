@@ -281,6 +281,9 @@ class RecentFoldersStore {
     const start = clamped * PER_PAGE;
     return this.folders.slice(start, start + PER_PAGE);
   }
+  hasPath(path: string): boolean {
+    return this.folders.some((f) => f.path === path);
+  }
   libraryIdFor(path: string): string {
     const known = this.libraryIds[path];
     if (known) return known;
@@ -414,6 +417,15 @@ export function getSpeed(): number {
 }
 export function setSpeed(value: number) {
   write(KEYS.speed, value);
+}
+
+const WEB_ACCESS_DESIRED_KEY = "webAccessDesired.v1";
+
+export function getWebAccessDesired(): boolean {
+  return read<boolean>(WEB_ACCESS_DESIRED_KEY, false);
+}
+export function setWebAccessDesired(value: boolean) {
+  write(WEB_ACCESS_DESIRED_KEY, value);
 }
 
 export const AUTH_STORAGE_KEY = "supabaseAuth.v1";

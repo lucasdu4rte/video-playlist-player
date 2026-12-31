@@ -11,6 +11,7 @@ import {
   Library,
   Inbox,
   Loader2,
+  RefreshCw,
 } from "lucide-react";
 import {
   ContextMenu,
@@ -42,6 +43,8 @@ type Props = {
   onToggleHideWatched: () => void;
   onCollapse: () => void;
   canCollapse?: boolean;
+  onRefresh?: () => void;
+  isRefreshing?: boolean;
   onToggleExpand: (path: string) => void;
   onPlay: (node: FileNode) => void;
   onMarkWatched: (node: FileNode) => void;
@@ -51,20 +54,33 @@ type Props = {
 export function Sidebar(props: Props) {
   return (
     <aside className="flex h-full w-full flex-col border-r bg-sidebar px-4 pb-4 pt-6">
-      <div className="flex items-start justify-between px-2 pb-5">
+      <div className="flex items-start justify-between gap-2 px-2 pb-5">
         <div className="min-w-0">
           <p className="eyebrow mb-1">Library</p>
           <h2 className="truncate text-base font-semibold">{props.rootName}</h2>
         </div>
-        {props.canCollapse !== false && (
-          <button
-            onClick={props.onCollapse}
-            aria-label="Collapse library"
-            className="shrink-0 text-muted-foreground hover:text-foreground"
-          >
-            <PanelLeftClose className="size-[18px]" />
-          </button>
-        )}
+        <div className="flex shrink-0 items-center gap-2">
+          {props.onRefresh && (
+            <button
+              onClick={props.onRefresh}
+              disabled={props.isRefreshing || props.isLoading}
+              aria-label="Refresh library"
+              title="Refresh folder"
+              className="text-muted-foreground hover:text-foreground disabled:opacity-50"
+            >
+              <RefreshCw className={cn("size-[16px]", props.isRefreshing && "animate-spin")} />
+            </button>
+          )}
+          {props.canCollapse !== false && (
+            <button
+              onClick={props.onCollapse}
+              aria-label="Collapse library"
+              className="text-muted-foreground hover:text-foreground"
+            >
+              <PanelLeftClose className="size-[18px]" />
+            </button>
+          )}
+        </div>
       </div>
 
       <label className="flex items-center gap-2.5 rounded-lg border bg-background px-2.5 py-2 text-muted-foreground focus-within:border-ring">

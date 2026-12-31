@@ -306,4 +306,27 @@ describe("library ids", () => {
     s.Recents.record("/c/New", "New");
     expect(s.Recents.folders[0].id).toBe("remote-id");
   });
+
+  it("reports whether a folder path is currently in recents", async () => {
+    const s = await freshStore();
+    expect(s.Recents.hasPath("/c/Rust")).toBe(false);
+    s.Recents.record("/c/Rust", "Rust");
+    expect(s.Recents.hasPath("/c/Rust")).toBe(true);
+    s.Recents.remove(s.Recents.folders[0].id);
+    expect(s.Recents.hasPath("/c/Rust")).toBe(false);
+  });
+});
+
+describe("web access preference", () => {
+  it("defaults to false and persists changes", async () => {
+    const s = await freshStore();
+    expect(s.getWebAccessDesired()).toBe(false);
+    s.setWebAccessDesired(true);
+    expect(s.getWebAccessDesired()).toBe(true);
+    const storage = localStorage;
+    vi.resetModules();
+    vi.stubGlobal("localStorage", storage);
+    const reloaded = await import("./store");
+    expect(reloaded.getWebAccessDesired()).toBe(true);
+  });
 });

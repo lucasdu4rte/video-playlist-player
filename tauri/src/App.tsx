@@ -5,6 +5,9 @@ import {
   pathExists,
   pickFolder,
   onFolderDrop,
+  onWindowHidden,
+  onAppQuitRequested,
+  quitApp,
   setWindowTitle,
   type FileNode,
 } from "@/lib/platform";
@@ -43,7 +46,13 @@ import { ShortcutsDialog } from "@/components/ShortcutsDialog";
 import { SignInDialog } from "@/components/SignInDialog";
 import { LinkLibraryDialog } from "@/components/LinkLibraryDialog";
 import { currentAccount, onAccountChange, type Account } from "@/lib/auth";
-import { isSharing, publishTree, trackAccount } from "@/lib/sharing";
+import {
+  disableSharing,
+  isSharing,
+  publishTree,
+  setOnWeb,
+  trackAccount,
+} from "@/lib/sharing";
 import {
   RemoteChanges,
   flushNow,
@@ -69,6 +78,7 @@ export default function App() {
   const [hostOffline, setHostOffline] = useState(false);
   const [hasOpenedFolder, setHasOpenedFolder] = useState(false);
   const [isLoading, setIsLoading] = useState(false);
+  const [isRefreshing, setIsRefreshing] = useState(false);
   const [hideWatched, setHideWatched] = useState(false);
   const [autoplayNext, setAutoplayNext] = useState(true);
   const [expanded, setExpanded] = useState<Set<string>>(new Set());
@@ -310,8 +320,10 @@ export default function App() {
       persistProgress();
       void releaseWake();
       const name = displayName ?? path.split(/[\\/]/).filter(Boolean).pop() ?? path;
+      const isNewFolder = mode === "tauri" && !Recents.hasPath(path);
       const token = ++scanTokenRef.current;
       setIsLoading(true);
+      setIsRefreshing(false);
       setHasOpenedFolder(true);
       setRootPath(path);
       setRootName(name);
@@ -331,13 +343,23 @@ export default function App() {
       setRoots(tree);
       setIsLoading(false);
       Recents.record(path, name);
-      if (isSharing()) {
-        publishTree(Recents.libraryIdFor(path), tree, path).catch((e) =>
+      const libraryId = Recents.libraryIdFor(path);
+      if (mode === "tauri") {
+        publishTree(libraryId, tree, path).catch((e) =>
           console.error("publish tree failed", e)
         );
       }
       void registerOpenedLibrary(path, name).then((request) => {
-        if (scanTokenRef.current === token) setLinkRequest(request);
+        if (scanTokenRef.current !== token) return;
+        if (request) {
+          setLinkRequest(request);
+          return;
+        }
+        if (isNewFolder && isSharing()) {
+          setOnWeb(libraryId, true).catch((e) =>
+            console.error("auto-share folder failed", e)
+          );
+        }
       });
       bumpRecents((v) => v + 1);
 
@@ -358,6 +380,26 @@ export default function App() {
     },
     [persistProgress, handleVideoTap]
   );
+
+  const refreshCurrentFolder = useCallback(async () => {
+    if (!rootPath) return;
+    const token = scanTokenRef.current;
+    setIsRefreshing(true);
+    try {
+      const tree = await scanFolder(rootPath);
+      if (scanTokenRef.current !== token) return;
+      setRoots(tree);
+      if (mode === "tauri") {
+        publishTree(Recents.libraryIdFor(rootPath), tree, rootPath).catch((e) =>
+          console.error("publish tree failed", e)
+        );
+      }
+    } catch (e) {
+      console.error("refresh folder failed", e);
+    } finally {
+      if (scanTokenRef.current === token) setIsRefreshing(false);
+    }
+  }, [rootPath]);
 
   const selectFolder = useCallback(async () => {
     const path = await pickFolder();
@@ -515,24 +557,74 @@ export default function App() {
     };
   }, [persistProgress]);
 
-  const videoOpen = currentVideo !== null;
+  const persistProgressRef = useRef(persistProgress);
+  persistProgressRef.current = persistProgress;
+
+  useEffect(() => {
+    if (mode !== "tauri") return;
+    const unlistenHide = onWindowHidden(() => {
+      playerRef.current?.pause();
+      persistProgressRef.current();
+      void flushNow();
+    });
+    const unlistenQuit = onAppQuitRequested(() => {
+      playerRef.current?.pause();
+      persistProgressRef.current();
+      void Promise.allSettled([
+        flushNow(),
+        disableSharing({ preservePreference: true }),
+      ]).finally(() => {
+        void quitApp();
+      });
+    });
+    return () => {
+      void unlistenHide.then((fn) => fn());
+      void unlistenQuit.then((fn) => fn());
+    };
+  }, []);
+
+  const prevHostOfflineRef = useRef(hostOffline);
+  useEffect(() => {
+    const wasOffline = prevHostOfflineRef.current;
+    prevHostOfflineRef.current = hostOffline;
+    if (mode === "web" && wasOffline && !hostOffline && hasOpenedFolder && rootPath) {
+      void refreshCurrentFolder();
+    }
+  }, [hostOffline, hasOpenedFolder, rootPath, refreshCurrentFolder]);
+
   useEffect(() => {
     if (mode !== "web") return;
     let alive = true;
     const check = () => {
+      if (document.hidden) return;
       void hostStatus().then((status) => {
         if (alive) setHostOffline(!status.online);
       });
     };
     check();
     window.addEventListener("focus", check);
-    const timer = videoOpen ? window.setInterval(check, HOST_POLL_MS) : undefined;
+    document.addEventListener("visibilitychange", check);
+    const timer = window.setInterval(check, HOST_POLL_MS);
     return () => {
       alive = false;
       window.removeEventListener("focus", check);
+      document.removeEventListener("visibilitychange", check);
       window.clearInterval(timer);
     };
-  }, [videoOpen]);
+  }, []);
+
+  useEffect(() => {
+    if (mode !== "web" || !hasOpenedFolder || !rootPath) return;
+    const onActive = () => {
+      if (!document.hidden) void refreshCurrentFolder();
+    };
+    window.addEventListener("focus", onActive);
+    document.addEventListener("visibilitychange", onActive);
+    return () => {
+      window.removeEventListener("focus", onActive);
+      document.removeEventListener("visibilitychange", onActive);
+    };
+  }, [hasOpenedFolder, rootPath, refreshCurrentFolder]);
 
   useEffect(() => {
     // Token refreshes hand back a new object for the same user; keep the old
@@ -679,6 +771,8 @@ export default function App() {
               onToggleHideWatched={() => setHideWatched((v) => !v)}
               onCollapse={() => setSidebarCollapsed(true)}
               canCollapse={currentVideo !== null}
+              onRefresh={() => void refreshCurrentFolder()}
+              isRefreshing={isRefreshing}
               onToggleExpand={(path) =>
                 setExpanded((prev) => {
                   const next = new Set(prev);
@@ -745,6 +839,8 @@ export default function App() {
                 onQueryChange={setQuery}
                 onToggleHideWatched={() => setHideWatched((v) => !v)}
                 onCollapse={() => sidebarPanelRef.current?.collapse()}
+                onRefresh={() => void refreshCurrentFolder()}
+                isRefreshing={isRefreshing}
                 onToggleExpand={(path) =>
                   setExpanded((prev) => {
                     const next = new Set(prev);

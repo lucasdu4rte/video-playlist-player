@@ -81,6 +81,7 @@ type FlashKind = "play" | "pause" | "forward" | "back";
 export type PlayerHandle = {
   /** Nudge playback by `delta` seconds, clamped to the media duration. */
   seekBy: (delta: number) => void;
+  pause: () => void;
 };
 
 // Vidstack's default layout ships an aligned, accessible control bar, so the
@@ -136,6 +137,9 @@ export function Player({
         const max = Number.isFinite(total) && total > 0 ? total : now + delta;
         p.currentTime = Math.max(0, Math.min(now + delta, max));
         showFlash(delta >= 0 ? "forward" : "back");
+      },
+      pause() {
+        playerRef.current?.pause();
       },
     }),
     []

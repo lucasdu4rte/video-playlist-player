@@ -15,7 +15,7 @@ use std::time::Duration;
 
 use axum::Router;
 use serde::Deserialize;
-use tauri::{AppHandle, Manager, State};
+use tauri::{AppHandle, Emitter, Manager, State};
 use tokio::net::TcpListener;
 use tokio::sync::oneshot;
 use tokio::task::JoinHandle;
@@ -26,6 +26,7 @@ use routes::{AppState, Libraries};
 
 pub const PORT: u16 = 8787;
 const SHUTDOWN_GRACE: Duration = Duration::from_secs(2);
+const HEARTBEAT_TICK: Duration = Duration::from_secs(45);
 
 #[derive(Deserialize)]
 #[serde(rename_all = "camelCase")]
@@ -51,10 +52,14 @@ pub struct ServerState {
 pub(super) struct RunningServer {
     stop: oneshot::Sender<()>,
     task: JoinHandle<()>,
+    heartbeat: Option<JoinHandle<()>>,
 }
 
 impl RunningServer {
     pub(super) async fn shutdown(self) {
+        if let Some(heartbeat) = self.heartbeat {
+            heartbeat.abort();
+        }
         let _ = self.stop.send(());
         // axum closes the listener as soon as the signal fires; the bounded
         // wait only lets in-flight responses finish without hanging the caller.
@@ -81,7 +86,23 @@ pub(super) fn spawn_server(listener: TcpListener, router: Router) -> RunningServ
             })
             .await;
     });
-    RunningServer { stop, task }
+    RunningServer {
+        stop,
+        task,
+        heartbeat: None,
+    }
+}
+
+fn spawn_heartbeat_ticker(app: AppHandle) -> JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut interval = tokio::time::interval(HEARTBEAT_TICK);
+        interval.set_missed_tick_behavior(tokio::time::MissedTickBehavior::Delay);
+        interval.tick().await;
+        loop {
+            interval.tick().await;
+            let _ = app.emit("sharing:heartbeat-tick", ());
+        }
+    })
 }
 
 #[tauri::command]
@@ -105,7 +126,9 @@ pub async fn server_start(
         allowlist: Arc::new(Allowlist::new(&config.supabase_url, &config.supabase_key, http)),
     };
     let router = routes::router(state, &config.allowed_origins).merge(oauth::callback_router());
-    *running = Some(spawn_server(bind().await?, router));
+    let mut handle = spawn_server(bind().await?, router);
+    handle.heartbeat = Some(spawn_heartbeat_ticker(app));
+    *running = Some(handle);
     oauth::SHARING_SERVER_UP.store(true, Ordering::SeqCst);
     Ok(PORT)
 }
