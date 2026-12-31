@@ -4,6 +4,7 @@ import {
   MediaPlayer,
   MediaProvider,
   Track,
+  isHLSProvider,
   type MediaPlayerInstance,
 } from "@vidstack/react";
 import {
@@ -210,6 +211,9 @@ export function Player({
         preferNativeHLS={shouldPreferNativeHLS(mode)}
         streamType="on-demand"
         playbackRate={speed}
+        onProviderChange={(provider) => {
+          if (isHLSProvider(provider)) provider.library = () => import("hls.js");
+        }}
         onLoadedMetadata={() => {
           const p = playerRef.current;
           if (!p) return;

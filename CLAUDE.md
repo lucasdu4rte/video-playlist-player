@@ -44,6 +44,7 @@ Technical guide for working in this project. Focused on patterns, setup, and com
 
 - The control chrome comes from Vidstack's `DefaultVideoLayout`. Style it through Vidstack's own CSS variables rather than overriding its internals; the only hand-written player CSS left is the `.player-flash` badge in `index.css`, which is ours
 - `@vidstack/react`'s npm `latest` tag still points at the abandoned 0.6.15 (React 18 only). The current line ships under `next`, so keep the explicit `^1.15.6` in `package.json` — a bare `npm install @vidstack/react` installs the old one
+- hls.js is bundled and handed to Vidstack through `provider.library` in `Player.tsx`. Without that, Vidstack fetches it from jsDelivr at runtime, which the web CSP in `vercel.json` blocks
 - `Player.tsx` keeps a stable prop API (`onEnded`, `onProgress`, `onDuration`, `onPlayingChange`, `onSpeedChange`, plus a `seekBy` handle) so the player can be swapped without touching `App.tsx`
 
 ### Tauri config
