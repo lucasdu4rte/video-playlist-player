@@ -16,7 +16,8 @@ import { MediaUnavailableError, type MediaFailure } from "@/lib/host";
 import { Button } from "@/components/ui/button";
 
 function mimeFor(path: string) {
-  const ext = path.split(".").pop()?.toLowerCase();
+  const clean = path.split(/[?#]/, 1)[0];
+  const ext = clean.split(".").pop()?.toLowerCase();
   switch (ext) {
     case "mp4":
     case "m4v":
@@ -146,7 +147,6 @@ export function Player({
   );
 
   const FlashIcon = flash && FLASH_ICONS[flash.kind];
-  const type = mimeFor(path);
 
   if (source.status === "failed") {
     return (
@@ -167,6 +167,7 @@ export function Player({
     );
   }
   const { src } = source;
+  const type = mimeFor(src) ?? mimeFor(path);
 
   // Anchored to the box's edges rather than sized at 100% of it: WebKit
   // resolves a percentage height against the aspect-ratio height, ignoring the

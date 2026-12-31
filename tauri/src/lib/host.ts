@@ -4,6 +4,7 @@ import { getSupabase } from "./supabase";
 export const HOST_OFFLINE_AFTER_MS = 180_000;
 const REQUEST_TIMEOUT_MS = 4_000;
 const TREE_TIMEOUT_MS = 8_000;
+const SIGN_TIMEOUT_MS = 45_000;
 
 export type HostStatus = { url: string | null; online: boolean };
 
@@ -83,10 +84,11 @@ export async function signMediaUrl(libraryId: string, relPath: string): Promise<
       Authorization: `Bearer ${token}`,
     },
     body: JSON.stringify({ library: libraryId, path: relPath }),
-    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    signal: AbortSignal.timeout(SIGN_TIMEOUT_MS),
   }).catch(() => null);
   if (!res) throw new MediaUnavailableError("offline");
   if (res.status === 404) throw new MediaUnavailableError("missing");
+  if (res.status === 422) throw new MediaUnavailableError("unplayable");
   if (!res.ok) throw new MediaUnavailableError("offline");
   const body = (await res.json()) as { url: string };
   return host.url + body.url;
