@@ -1,4 +1,5 @@
 import { useEffect, useRef, type ReactNode } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   Home as HomeIcon,
   ChevronRight,
@@ -24,6 +25,9 @@ import { MiddleTruncate } from "@/components/MiddleTruncate";
 import { Playback } from "@/lib/store";
 import type { AudioTrackInfo, FileNode } from "@/lib/platform";
 import { cn } from "@/lib/utils";
+
+const ACTIVE_ROW_SPRING = { type: "spring" as const, stiffness: 460, damping: 36 };
+const DETAILS_TRANSITION = { duration: 0.2, ease: [0.22, 1, 0.36, 1] as const };
 
 function formatTime(seconds?: number) {
   if (!seconds || !Number.isFinite(seconds)) return null;
@@ -93,7 +97,13 @@ function CompactPlayerArea(props: Props) {
 
       {video && (
         <div className="flex shrink-0 flex-col gap-3 px-4 pt-4">
-          <div className="min-w-0">
+          <motion.div
+            key={video.path}
+            initial={{ opacity: 0, y: 4 }}
+            animate={{ opacity: 1, y: 0 }}
+            transition={{ duration: 0.16, ease: "easeOut" }}
+            className="min-w-0"
+          >
             <h1 className="truncate text-xl font-semibold tracking-[-0.03em]">
               {video.name}
             </h1>
@@ -102,7 +112,7 @@ function CompactPlayerArea(props: Props) {
               <span className="mx-2 opacity-50">·</span>
               {props.watched ? "Watched" : "Not finished"}
             </p>
-          </div>
+          </motion.div>
           <div className="flex flex-wrap items-center gap-2">
             <div className="inline-flex h-8 items-center gap-2 rounded-md border bg-background px-2.5 text-xs shadow-xs dark:border-input dark:bg-input/30">
               <SkipForward className="size-[15px]" />
@@ -158,21 +168,28 @@ function CompactPlayerArea(props: Props) {
               type="button"
               onClick={() => props.onPlay?.(item)}
               className={cn(
-                "flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-sm",
+                "relative flex w-full items-center gap-2.5 rounded-lg px-2.5 py-2.5 text-left text-sm transition-colors",
                 current
-                  ? "bg-primary-soft text-foreground"
+                  ? "text-foreground"
                   : "text-muted-foreground hover:bg-accent hover:text-foreground"
               )}
             >
-              {current ? (
-                <Play className="size-4 shrink-0 text-primary" />
-              ) : done ? (
-                <Check className="size-4 shrink-0 text-success" />
-              ) : (
-                <FileVideo2 className="size-4 shrink-0" />
+              {current && (
+                <motion.span
+                  layoutId="compact-active-video"
+                  transition={ACTIVE_ROW_SPRING}
+                  className="pointer-events-none absolute inset-0 rounded-lg bg-primary-soft"
+                />
               )}
-              <MiddleTruncate text={item.name} className="min-w-0 flex-1" />
-              <span className="shrink-0 text-xs text-muted-foreground">
+              {current ? (
+                <Play className="relative z-10 size-4 shrink-0 text-primary" />
+              ) : done ? (
+                <Check className="relative z-10 size-4 shrink-0 text-success" />
+              ) : (
+                <FileVideo2 className="relative z-10 size-4 shrink-0" />
+              )}
+              <MiddleTruncate text={item.name} className="relative z-10 min-w-0 flex-1" />
+              <span className="relative z-10 shrink-0 text-xs text-muted-foreground">
                 {formatTime(Playback.duration(item.path)) ?? ""}
               </span>
             </button>
@@ -267,76 +284,84 @@ function DesktopPlayerArea(props: Props) {
         </div>
       </div>
 
-      {showDetails && video && (
-        <>
-          <div className="flex flex-none flex-col gap-4 px-0.5 pb-4 pt-5 sm:flex-row sm:items-end sm:justify-between sm:gap-5 sm:pb-5 sm:pt-6">
-            <div className="min-w-0">
-              <p className="eyebrow mb-2">{lastFolder ?? ""}</p>
-              <h1 className="truncate text-xl font-semibold tracking-[-0.03em] sm:text-[26px]">
-                {video.name}
-              </h1>
-              <p className="mt-2 text-xs text-muted-foreground">
-                {formatTime(Playback.duration(video.path)) ?? "—"}
-                <span className="mx-2 opacity-50">·</span>
-                {props.watched ? "Watched" : "Not finished"}
-              </p>
-            </div>
-            <div className="flex shrink-0 flex-wrap gap-2">
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={props.onToggleAutoplay}
-                className={cn(
-                  "text-xs",
-                  props.autoplayNext && "border-primary/50 text-primary"
-                )}
-              >
-                <SkipForward className="size-[15px]" /> Autoplay
-                {props.autoplayNext && (
-                  <span className="ml-1 size-1.5 rounded-full bg-primary" />
-                )}
-              </Button>
-              <Button
-                variant="outline"
-                size="sm"
-                onClick={props.onToggleNotes}
-                className={cn(
-                  "text-xs",
-                  props.showingNotes && "border-primary/50 text-primary"
-                )}
-              >
-                <StickyNote className="size-[15px]" /> Notes
-                {props.hasNotes && (
-                  <span className="ml-1 size-1.5 rounded-full bg-primary" />
-                )}
-              </Button>
-              <AudioTrackPicker
-                tracks={props.audioTracks}
-                active={props.activeAudio}
-                onSelect={props.onSelectAudio}
-              />
-            </div>
-          </div>
-
-          {props.nextVideo && (
-            <div className="flex flex-none flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
-              <div className="flex min-w-0 items-center gap-3">
-                <span className="eyebrow shrink-0">Up next</span>
-                <MiddleTruncate
-                  text={props.nextVideo.name}
-                  className="min-w-0 text-[13px] font-semibold"
-                />
-                <span className="shrink-0 text-xs text-muted-foreground">
-                  {formatTime(Playback.duration(props.nextVideo.path)) ?? ""}
-                </span>
+      <AnimatePresence initial={false}>
+        {showDetails && video && (
+          <motion.div
+            initial={{ height: 0, opacity: 0 }}
+            animate={{ height: "auto", opacity: 1 }}
+            exit={{ height: 0, opacity: 0 }}
+            transition={DETAILS_TRANSITION}
+            className="flex-none overflow-hidden"
+          >
+            <div className="flex flex-none flex-col gap-4 px-0.5 pb-4 pt-5 sm:flex-row sm:items-end sm:justify-between sm:gap-5 sm:pb-5 sm:pt-6">
+              <div className="min-w-0">
+                <p className="eyebrow mb-2">{lastFolder ?? ""}</p>
+                <h1 className="truncate text-xl font-semibold tracking-[-0.03em] sm:text-[26px]">
+                  {video.name}
+                </h1>
+                <p className="mt-2 text-xs text-muted-foreground">
+                  {formatTime(Playback.duration(video.path)) ?? "—"}
+                  <span className="mx-2 opacity-50">·</span>
+                  {props.watched ? "Watched" : "Not finished"}
+                </p>
               </div>
-              <Button size="sm" className="shrink-0 self-start text-xs sm:self-auto" onClick={props.onNext}>
-                Next video <SkipForward className="size-[15px]" />
-              </Button>
+              <div className="flex shrink-0 flex-wrap gap-2">
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={props.onToggleAutoplay}
+                  className={cn(
+                    "text-xs",
+                    props.autoplayNext && "border-primary/50 text-primary"
+                  )}
+                >
+                  <SkipForward className="size-[15px]" /> Autoplay
+                  {props.autoplayNext && (
+                    <span className="ml-1 size-1.5 rounded-full bg-primary" />
+                  )}
+                </Button>
+                <Button
+                  variant="outline"
+                  size="sm"
+                  onClick={props.onToggleNotes}
+                  className={cn(
+                    "text-xs",
+                    props.showingNotes && "border-primary/50 text-primary"
+                  )}
+                >
+                  <StickyNote className="size-[15px]" /> Notes
+                  {props.hasNotes && (
+                    <span className="ml-1 size-1.5 rounded-full bg-primary" />
+                  )}
+                </Button>
+                <AudioTrackPicker
+                  tracks={props.audioTracks}
+                  active={props.activeAudio}
+                  onSelect={props.onSelectAudio}
+                />
+              </div>
             </div>
-          )}
-        </>
-      )}
+
+            {props.nextVideo && (
+              <div className="flex flex-none flex-col gap-3 border-t pt-4 sm:flex-row sm:items-center sm:justify-between sm:gap-4">
+                <div className="flex min-w-0 items-center gap-3">
+                  <span className="eyebrow shrink-0">Up next</span>
+                  <MiddleTruncate
+                    text={props.nextVideo.name}
+                    className="min-w-0 text-[13px] font-semibold"
+                  />
+                  <span className="shrink-0 text-xs text-muted-foreground">
+                    {formatTime(Playback.duration(props.nextVideo.path)) ?? ""}
+                  </span>
+                </div>
+                <Button size="sm" className="shrink-0 self-start text-xs sm:self-auto" onClick={props.onNext}>
+                  Next video <SkipForward className="size-[15px]" />
+                </Button>
+              </div>
+            )}
+          </motion.div>
+        )}
+      </AnimatePresence>
     </div>
   );
 }

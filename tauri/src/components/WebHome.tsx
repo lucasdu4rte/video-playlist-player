@@ -1,4 +1,6 @@
 import { useCallback, useEffect, useRef, useState } from "react";
+import { motion } from "motion/react";
+import { Effect } from "@animate-ui/react/primitives/effects/effect";
 import { FolderOpen, LogOut, RefreshCw } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
@@ -9,6 +11,7 @@ import { listWebLibraries, type WebLibrary } from "@/lib/webLibrary";
 import { cn } from "@/lib/utils";
 
 const REFRESH_INTERVAL_MS = 30_000;
+const CARD_SPRING = { type: "spring" as const, stiffness: 420, damping: 30 };
 
 type Listing =
   | { status: "loading" }
@@ -60,33 +63,35 @@ export function WebHome({ onOpen }: Props) {
   return (
     <div className="relative min-h-0 flex-1 overflow-auto">
       <div className="mx-auto max-w-[1180px] px-4 pb-20 pt-10 sm:px-11 sm:pt-14">
-        <section className="flex flex-col gap-6 pb-10 sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:pb-14">
-          <div className="min-w-0">
-            <h1 className="text-3xl font-semibold tracking-[-0.04em] sm:text-5xl">
-              Shared folders
-            </h1>
-          </div>
-          <div className="flex shrink-0 items-center gap-2 self-start sm:self-auto">
-            <Button
-              variant="outline"
-              size="lg"
-              disabled={refreshing || listing.status === "loading"}
-              onClick={() => load(listing.status === "ready")}
-              aria-label="Refresh libraries"
-            >
-              <RefreshCw className={cn("size-[18px]", refreshing && "animate-spin")} />
-              Refresh
-            </Button>
-            <Button
-              variant="outline"
-              size="lg"
-              onClick={() => void signOut()}
-            >
-              <LogOut className="size-[18px]" />
-              Sign out
-            </Button>
-          </div>
-        </section>
+        <Effect fade slide={{ direction: "up", offset: 10 }}>
+          <section className="flex flex-col gap-6 pb-10 sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:pb-14">
+            <div className="min-w-0">
+              <h1 className="text-3xl font-semibold tracking-[-0.04em] sm:text-5xl">
+                Shared folders
+              </h1>
+            </div>
+            <div className="flex shrink-0 items-center gap-2 self-start sm:self-auto">
+              <Button
+                variant="outline"
+                size="lg"
+                disabled={refreshing || listing.status === "loading"}
+                onClick={() => load(listing.status === "ready")}
+                aria-label="Refresh libraries"
+              >
+                <RefreshCw className={cn("size-[18px]", refreshing && "animate-spin")} />
+                Refresh
+              </Button>
+              <Button
+                variant="outline"
+                size="lg"
+                onClick={() => void signOut()}
+              >
+                <LogOut className="size-[18px]" />
+                Sign out
+              </Button>
+            </div>
+          </section>
+        </Effect>
 
         <ListingBody
           listing={listing}
@@ -131,12 +136,18 @@ function ListingBody({
   }
   return (
     <div className="grid gap-4 sm:grid-cols-2">
-      {listing.libraries.map((library) => (
-        <LibraryCard
+      {listing.libraries.map((library, index) => (
+        <Effect
           key={library.id}
-          library={library}
-          onOpen={() => onOpen(library)}
-        />
+          fade
+          slide={{ direction: "up", offset: 12 }}
+          delay={Math.min(index * 45, 225)}
+        >
+          <LibraryCard
+            library={library}
+            onOpen={() => onOpen(library)}
+          />
+        </Effect>
       ))}
     </div>
   );
@@ -151,12 +162,15 @@ function LibraryCard({
 }) {
   const watched = Watched.watchedCount(webRoot(library.id));
   return (
-    <button
+    <motion.button
       onClick={onOpen}
-      className="group relative rounded-xl border bg-card p-[18px] text-left transition-all hover:-translate-y-0.5 hover:border-primary/50"
+      whileHover={{ y: -2 }}
+      whileTap={{ scale: 0.985 }}
+      transition={CARD_SPRING}
+      className="group relative w-full rounded-xl border bg-card p-[18px] text-left transition-colors hover:border-primary/50"
     >
       <div className="relative grid h-[150px] place-items-center rounded-lg bg-primary-soft text-primary">
-        <FolderOpen className="size-14" strokeWidth={1.4} />
+        <FolderOpen className="size-14 transition-transform duration-200 group-hover:scale-105" strokeWidth={1.4} />
         {watched > 0 && (
           <span className="absolute right-3 top-3 rounded-md bg-background/80 px-2.5 py-1.5 text-[11px] text-muted-foreground">
             {watched} watched
@@ -166,6 +180,6 @@ function LibraryCard({
       <div className="mt-4">
         <MiddleTruncate text={library.name} className="text-base font-semibold" />
       </div>
-    </button>
+    </motion.button>
   );
 }

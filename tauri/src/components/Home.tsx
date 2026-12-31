@@ -1,4 +1,6 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { Effect } from "@animate-ui/react/primitives/effects/effect";
 import {
   FolderOpen,
   Plus,
@@ -46,6 +48,8 @@ const rtf = new Intl.RelativeTimeFormat(undefined, {
   style: "long",
   numeric: "auto",
 });
+
+const CARD_SPRING = { type: "spring" as const, stiffness: 420, damping: 30 };
 
 function relativeDate(ts: number) {
   const diff = (ts - Date.now()) / 1000;
@@ -161,17 +165,19 @@ export function Home({
   return (
     <div className="relative min-h-0 flex-1 overflow-auto">
       <div className="mx-auto max-w-[1180px] px-4 pb-16 pt-8 sm:px-11 sm:pb-20 sm:pt-14">
-        <section className="flex flex-col gap-6 pb-10 sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:pb-14">
-          <div className="min-w-0">
-            <h1 className="text-3xl font-semibold tracking-[-0.04em] sm:text-5xl">
-              Folders
-            </h1>
-          </div>
-          <Button size="lg" className="shrink-0 self-start sm:self-auto" onClick={onOpenFolder}>
-            <Plus className="size-[18px]" />
-            Add folder
-          </Button>
-        </section>
+        <Effect fade slide={{ direction: "up", offset: 10 }}>
+          <section className="flex flex-col gap-6 pb-10 sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:pb-14">
+            <div className="min-w-0">
+              <h1 className="text-3xl font-semibold tracking-[-0.04em] sm:text-5xl">
+                Folders
+              </h1>
+            </div>
+            <Button size="lg" className="shrink-0 self-start sm:self-auto" onClick={onOpenFolder}>
+              <Plus className="size-[18px]" />
+              Add folder
+            </Button>
+          </section>
+        </Effect>
 
         <SectionHeading
           title="Recent"
@@ -194,36 +200,51 @@ export function Home({
         )}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          {folders.map((folder) => {
+          {folders.map((folder, index) => {
             const id = Recents.libraryIdFor(folder.path);
             return (
-              <RecentCard
+              <Effect
                 key={folder.id}
-                folder={folder}
-                canShare={account !== null}
-                onWeb={shared.has(id)}
-                togglingWeb={togglingWeb.has(id)}
-                onOpen={() => void openFolder(folder)}
-                onReveal={() => void revealInFinder(folder.path)}
-                onRemove={() => requestRemove(folder)}
-                onToggleWeb={(value) => toggleWeb(folder, value)}
-              />
+                fade
+                slide={{ direction: "up", offset: 12 }}
+                delay={Math.min(index * 45, 225)}
+              >
+                <RecentCard
+                  folder={folder}
+                  canShare={account !== null}
+                  onWeb={shared.has(id)}
+                  togglingWeb={togglingWeb.has(id)}
+                  onOpen={() => void openFolder(folder)}
+                  onReveal={() => void revealInFinder(folder.path)}
+                  onRemove={() => requestRemove(folder)}
+                  onToggleWeb={(value) => toggleWeb(folder, value)}
+                />
+              </Effect>
             );
           })}
 
-          <button
-            onClick={onOpenFolder}
-            className="flex min-h-[220px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed bg-card p-[18px] transition-colors hover:border-primary/50"
+          <Effect
+            fade
+            slide={{ direction: "up", offset: 12 }}
+            delay={Math.min(folders.length * 45, 225)}
           >
-            <span className="grid size-12 place-items-center rounded-full border border-dashed text-primary">
-              <Plus className="size-5" />
-            </span>
-            <strong className="text-base">Add folder</strong>
-          </button>
+            <motion.button
+              onClick={onOpenFolder}
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.985 }}
+              transition={CARD_SPRING}
+              className="flex min-h-[220px] w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed bg-card p-[18px] transition-colors hover:border-primary/50"
+            >
+              <span className="grid size-12 place-items-center rounded-full border border-dashed text-primary">
+                <Plus className="size-5" />
+              </span>
+              <strong className="text-base">Add folder</strong>
+            </motion.button>
+          </Effect>
         </div>
 
         {last && (
-          <>
+          <Effect fade slide={{ direction: "up", offset: 10 }} delay={80}>
             <SectionHeading
               className="mt-14"
               title="Continue watching"
@@ -232,13 +253,21 @@ export function Home({
               last={last}
               onResume={() => onResume(last.rootPath, last.path)}
             />
-          </>
+          </Effect>
         )}
       </div>
 
-      {dropping && (
-        <div className="pointer-events-none fixed inset-2 z-40 rounded-xl border-2 border-dashed border-primary" />
-      )}
+      <AnimatePresence>
+        {dropping && (
+          <motion.div
+            initial={{ opacity: 0, scale: 0.99 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.99 }}
+            transition={{ duration: 0.15 }}
+            className="pointer-events-none fixed inset-2 z-40 rounded-xl border-2 border-dashed border-primary"
+          />
+        )}
+      </AnimatePresence>
 
       <Dialog open={!!dialog} onOpenChange={(o) => !o && setDialog(null)}>
         <DialogContent>
@@ -358,12 +387,17 @@ function RecentCard({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <div className="group relative">
+        <motion.div
+          whileHover={{ y: -2 }}
+          whileTap={{ scale: 0.985 }}
+          transition={CARD_SPRING}
+          className="group relative"
+        >
           <button
             onClick={onOpen}
             title={folder.path}
             className={cn(
-              "relative w-full rounded-xl border bg-card p-[18px] text-left transition-all hover:-translate-y-0.5 hover:border-primary/50",
+              "relative w-full rounded-xl border bg-card p-[18px] text-left transition-colors hover:border-primary/50",
               !available && "opacity-55"
             )}
           >
@@ -373,7 +407,7 @@ function RecentCard({
                 available ? "bg-primary-soft text-primary" : "bg-accent text-muted-foreground"
               )}
             >
-              <FolderOpen className="size-14" strokeWidth={1.4} />
+              <FolderOpen className="size-14 transition-transform duration-200 group-hover:scale-105" strokeWidth={1.4} />
               {watched > 0 && (
                 <span className="absolute right-3 top-3 rounded-md bg-background/80 px-2.5 py-1.5 text-[11px] text-muted-foreground">
                   {watched} watched
@@ -414,7 +448,7 @@ function RecentCard({
               <span>{onWeb ? "On web" : "Share on web"}</span>
             </button>
           )}
-        </div>
+        </motion.div>
       </ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuItem disabled={!available} onClick={onOpen}>
@@ -454,8 +488,11 @@ function ContinueCard({
   const done = Watched.contains(last.path);
 
   return (
-    <button
+    <motion.button
       onClick={onResume}
+      whileHover={{ y: -2 }}
+      whileTap={{ scale: 0.99 }}
+      transition={CARD_SPRING}
       className="flex w-full flex-col items-stretch gap-4 rounded-xl border bg-card p-3 text-left transition-colors hover:border-primary/50 sm:flex-row sm:items-center"
     >
       <span className="grid h-[120px] w-full shrink-0 place-items-center rounded-md bg-primary-soft text-primary sm:h-[82px] sm:w-[150px]">
@@ -472,13 +509,15 @@ function ContinueCard({
               : "Not finished"}
         </span>
         <span className="mt-1 h-1 overflow-hidden rounded-full bg-accent">
-          <span
+          <motion.span
             className="block h-full rounded-full bg-primary"
-            style={{ width: `${done ? 100 : pct}%` }}
+            initial={{ width: 0 }}
+            animate={{ width: `${done ? 100 : pct}%` }}
+            transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
           />
         </span>
       </span>
       <Play className="mx-3 hidden size-5 shrink-0 text-primary sm:block" />
-    </button>
+    </motion.button>
   );
 }

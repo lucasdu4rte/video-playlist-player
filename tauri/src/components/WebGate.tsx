@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Effect } from "@animate-ui/react/primitives/effects/effect";
 import { AppLogo } from "@/components/AppLogo";
 import { Button } from "@/components/ui/button";
 import { SignInScreen } from "@/components/SignInScreen";
@@ -132,12 +133,16 @@ function GateMessage({
 }) {
   return (
     <main className="grid h-full place-items-center overflow-auto px-4 py-8">
-      <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+      <Effect
+        fade
+        slide={{ direction: "up", offset: 10 }}
+        className="flex max-w-sm flex-col items-center gap-3 text-center"
+      >
         <AppLogo />
         <h1 className="text-2xl font-semibold tracking-[-0.03em]">{title}</h1>
         {body && <p className="text-sm text-muted-foreground">{body}</p>}
         {action}
-      </div>
+      </Effect>
     </main>
   );
 }

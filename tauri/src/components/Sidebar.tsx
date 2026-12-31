@@ -1,4 +1,5 @@
 import type { Ref } from "react";
+import { AnimatePresence, motion } from "motion/react";
 import {
   Folder,
   FolderOpen,
@@ -26,6 +27,8 @@ import { countVideos, subtreeHasUnwatched } from "@/lib/tree";
 import { cn } from "@/lib/utils";
 
 const IS_MAC = navigator.platform.toLowerCase().includes("mac");
+const TREE_TRANSITION = { duration: 0.18, ease: [0.22, 1, 0.36, 1] as const };
+const ACTIVE_PILL_SPRING = { type: "spring" as const, stiffness: 460, damping: 36 };
 
 type Props = {
   rootName: string;
@@ -177,13 +180,23 @@ function Row({ node, depth, ...props }: Props & { node: FileNode; depth: number 
             {countVideos(node)}
           </small>
         </button>
-        {open && children.length > 0 && (
-          <div className="ml-3.5 border-l pl-2">
-            {children.map((c) => (
-              <Row key={c.path} node={c} depth={depth + 1} {...props} />
-            ))}
-          </div>
-        )}
+        <AnimatePresence initial={false}>
+          {open && children.length > 0 && (
+            <motion.div
+              initial={{ height: 0, opacity: 0 }}
+              animate={{ height: "auto", opacity: 1 }}
+              exit={{ height: 0, opacity: 0 }}
+              transition={TREE_TRANSITION}
+              className="overflow-hidden"
+            >
+              <div className="ml-3.5 border-l pl-2">
+                {children.map((c) => (
+                  <Row key={c.path} node={c} depth={depth + 1} {...props} />
+                ))}
+              </div>
+            </motion.div>
+          )}
+        </AnimatePresence>
       </>
     );
   }
@@ -197,19 +210,26 @@ function Row({ node, depth, ...props }: Props & { node: FileNode; depth: number 
         <button
           onClick={() => props.onPlay(node)}
           className={cn(
-            "flex w-full items-center gap-2 rounded-md p-2 text-left text-xs text-muted-foreground hover:bg-accent/60",
-            playing && "bg-primary-soft text-foreground hover:bg-primary-soft"
+            "relative flex w-full items-center gap-2 rounded-md p-2 text-left text-xs text-muted-foreground transition-colors hover:bg-accent/60",
+            playing && "text-foreground hover:bg-transparent"
           )}
         >
-          <FileVideo2 className="size-[15px] shrink-0" />
-          <MiddleTruncate text={node.name} className={cn("flex-1", playing && "font-semibold")} />
+          {playing && (
+            <motion.span
+              layoutId="sidebar-active-video"
+              transition={ACTIVE_PILL_SPRING}
+              className="pointer-events-none absolute inset-0 rounded-md bg-primary-soft"
+            />
+          )}
+          <FileVideo2 className="relative z-10 size-[15px] shrink-0" />
+          <MiddleTruncate text={node.name} className={cn("relative z-10 flex-1", playing && "font-semibold")} />
           {props.noted.has(node.path) && (
             <StickyNote
-              className="size-3.5 shrink-0 text-primary"
+              className="relative z-10 size-3.5 shrink-0 text-primary"
               aria-label="Has notes"
             />
           )}
-          {isWatched && <Check className="size-3.5 shrink-0 text-success" />}
+          {isWatched && <Check className="relative z-10 size-3.5 shrink-0 text-success" />}
         </button>
       </ContextMenuTrigger>
       <ContextMenuContent>
