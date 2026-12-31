@@ -9,7 +9,7 @@ import { mode } from "@/lib/platform";
 const IS_MAC = navigator.platform.toLowerCase().includes("mac");
 const mod = IS_MAC ? "⌘" : "Ctrl";
 
-const OPEN_FOLDER: [string, string][] = mode === "web" ? [] : [["Open folder", `${mod} O`]];
+const OPEN_FOLDER: [string, string][] = mode === "web" ? [] : [["Add folder", `${mod} O`]];
 
 const SHORTCUTS: [string, string][] = [
   ...OPEN_FOLDER,

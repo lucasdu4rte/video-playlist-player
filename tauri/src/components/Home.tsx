@@ -128,9 +128,6 @@ export function Home({
 
   const folders = Recents.folders;
   const last = Playback.last;
-  const subtitle = folders.length
-    ? "Your content, exactly as you left it."
-    : "Open a folder to get started.";
 
   const openFolder = async (folder: RecentFolder) => {
     if (await pathExists(folder.path)) onOpenPath(folder.path);
@@ -166,23 +163,18 @@ export function Home({
       <div className="mx-auto max-w-[1180px] px-4 pb-16 pt-8 sm:px-11 sm:pb-20 sm:pt-14">
         <section className="flex flex-col gap-6 pb-10 sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:pb-14">
           <div className="min-w-0">
-            <p className="eyebrow mb-3">Your local library</p>
             <h1 className="text-3xl font-semibold tracking-[-0.04em] sm:text-5xl">
-              Pick up where you left off.
+              Folders
             </h1>
-            <p className="mt-4 text-[17px] text-muted-foreground">
-              Open a folder and keep your whole viewing history in one place.
-            </p>
           </div>
           <Button size="lg" className="shrink-0 self-start sm:self-auto" onClick={onOpenFolder}>
             <Plus className="size-[18px]" />
-            Open folder
+            Add folder
           </Button>
         </section>
 
         <SectionHeading
-          title="Recent folders"
-          hint={subtitle}
+          title="Recent"
           action={
             folders.length > 1 ? (
               <button
@@ -226,10 +218,7 @@ export function Home({
             <span className="grid size-12 place-items-center rounded-full border border-dashed text-primary">
               <Plus className="size-5" />
             </span>
-            <strong className="text-base">Open another folder</strong>
-            <span className="text-[13px] text-muted-foreground">
-              Choose a new library
-            </span>
+            <strong className="text-base">Add folder</strong>
           </button>
         </div>
 
@@ -238,7 +227,6 @@ export function Home({
             <SectionHeading
               className="mt-14"
               title="Continue watching"
-              hint="Resume your most recent video."
             />
             <ContinueCard
               last={last}
@@ -257,11 +245,9 @@ export function Home({
           {dialog?.kind === "unavailable" && (
             <>
               <DialogHeader>
-                <DialogTitle>Folder is not available</DialogTitle>
+                <DialogTitle>Folder unavailable</DialogTitle>
                 <DialogDescription>
-                  “{dialog.folder.name}” can’t be opened. The disk may be
-                  disconnected, the folder may have been moved or deleted, or
-                  access was revoked.
+                  “{dialog.folder.name}” was moved, deleted, or disconnected.
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>
@@ -272,7 +258,7 @@ export function Home({
                   variant="destructive"
                   onClick={() => requestRemove(dialog.folder)}
                 >
-                  Remove from recents
+                  Remove
                 </Button>
               </DialogFooter>
             </>
@@ -280,7 +266,7 @@ export function Home({
           {dialog?.kind === "confirm" && (
             <>
               <DialogHeader>
-                <DialogTitle>Remove from recents?</DialogTitle>
+                <DialogTitle>Remove “{dialog.candidate.folder.name}”?</DialogTitle>
                 <DialogDescription>
                   {removalMessage(dialog.candidate, signedIn)}
                 </DialogDescription>
@@ -306,12 +292,10 @@ export function Home({
 
 function SectionHeading({
   title,
-  hint,
   action,
   className,
 }: {
   title: string;
-  hint: string;
   action?: React.ReactNode;
   className?: string;
 }) {
@@ -322,10 +306,7 @@ function SectionHeading({
         className
       )}
     >
-      <div>
-        <h2 className="text-xl font-semibold">{title}</h2>
-        <p className="mt-1.5 text-sm text-muted-foreground">{hint}</p>
-      </div>
+      <h2 className="text-xl font-semibold">{title}</h2>
       {action}
     </div>
   );
@@ -339,10 +320,8 @@ function removalMessage(c: RemoveCandidate, signedIn: boolean) {
     );
   if (c.notesCount > 0)
     parts.push(`${c.notesCount} ${c.notesCount === 1 ? "note" : "notes"}`);
-  const where = signedIn ? " on all your devices" : "";
-  return `Removing “${c.folder.name}” will also delete ${parts.join(
-    " and "
-  )} saved for videos in this folder${where}. This can’t be undone.`;
+  const where = signedIn ? " on all devices" : "";
+  return `Deletes ${parts.join(" and ")}${where}. Cannot be undone.`;
 }
 
 function RecentCard({
@@ -455,7 +434,7 @@ function RecentCard({
         )}
         <ContextMenuSeparator />
         <ContextMenuItem variant="destructive" onClick={onRemove}>
-          Remove from recents
+          Remove
         </ContextMenuItem>
       </ContextMenuContent>
     </ContextMenu>

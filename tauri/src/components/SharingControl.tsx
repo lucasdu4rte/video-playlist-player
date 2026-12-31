@@ -163,11 +163,8 @@ export function SharingControl() {
           <DialogHeader>
             <DialogTitle>Download cloudflared?</DialogTitle>
             <DialogDescription>
-              Web access streams your videos through a Cloudflare tunnel, and
-              the tunnel program isn’t installed yet. The app will download
-              cloudflared ({megabytes(pendingDownload)}) from Cloudflare’s
-              GitHub releases and check it against a pinned checksum before
-              running it.
+              Required for web access ({megabytes(pendingDownload)}, verified
+              download).
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>

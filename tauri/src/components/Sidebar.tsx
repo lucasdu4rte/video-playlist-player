@@ -125,15 +125,8 @@ export function Sidebar(props: Props) {
             {props.query
               ? "No matches"
               : props.hideWatched
-                ? "Nothing left to watch"
-                : "No videos here"}
-          </div>
-          <div className="text-xs">
-            {props.query
-              ? "Try a different search."
-              : props.hideWatched
-                ? "Every video here is marked as watched."
-                : "This folder contains no playable videos."}
+                ? "All watched"
+                : "No videos"}
           </div>
         </div>
       ) : (
