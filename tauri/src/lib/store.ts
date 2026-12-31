@@ -422,10 +422,13 @@ export function setSpeed(value: number) {
 const WEB_ACCESS_DESIRED_KEY = "webAccessDesired.v1";
 
 export function getWebAccessDesired(): boolean {
-  return read<boolean>(WEB_ACCESS_DESIRED_KEY, false);
+  return read<boolean>(WEB_ACCESS_DESIRED_KEY, true);
 }
 export function setWebAccessDesired(value: boolean) {
   write(WEB_ACCESS_DESIRED_KEY, value);
+}
+export function clearWebAccessDesired() {
+  localStorage.removeItem(WEB_ACCESS_DESIRED_KEY);
 }
 
 export const AUTH_STORAGE_KEY = "supabaseAuth.v1";

@@ -44,6 +44,7 @@ import { NotesPanel } from "@/components/NotesPanel";
 import { WatchedBanner } from "@/components/WatchedBanner";
 import { Player, type PlayerHandle } from "@/components/Player";
 import { ShortcutsDialog } from "@/components/ShortcutsDialog";
+import { SettingsDialog } from "@/components/SettingsDialog";
 import { SignInDialog } from "@/components/SignInDialog";
 import { LinkLibraryDialog } from "@/components/LinkLibraryDialog";
 import { currentAccount, onAccountChange, type Account } from "@/lib/auth";
@@ -99,6 +100,7 @@ export default function App() {
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false);
   const [dropping, setDropping] = useState(false);
   const [showShortcuts, setShowShortcuts] = useState(false);
+  const [showSettings, setShowSettings] = useState(false);
   const [showDetails, setShowDetailsState] = useState(getShowDetails());
   const [noted, setNoted] = useState<Set<string>>(new Set(Notes.paths()));
   const [, bumpRecents] = useState(0);
@@ -713,6 +715,7 @@ export default function App() {
         canGoBack={hasOpenedFolder}
         onHome={goHome}
         onShowShortcuts={() => setShowShortcuts(true)}
+        onShowSettings={mode === "tauri" ? () => setShowSettings(true) : undefined}
         account={account}
         onSignIn={() => setSigningIn(true)}
         hostOffline={mode === "web" && hostOffline}
@@ -957,6 +960,14 @@ export default function App() {
       )}
 
       <ShortcutsDialog open={showShortcuts} onOpenChange={setShowShortcuts} />
+      <SettingsDialog
+        open={showSettings}
+        onOpenChange={setShowSettings}
+        onSignIn={() => {
+          setShowSettings(false);
+          setSigningIn(true);
+        }}
+      />
       <SignInDialog open={signingIn} onOpenChange={setSigningIn} />
       <LinkLibraryDialog
         key={linkRequest?.path ?? "none"}

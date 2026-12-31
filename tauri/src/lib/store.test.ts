@@ -318,15 +318,17 @@ describe("library ids", () => {
 });
 
 describe("web access preference", () => {
-  it("defaults to false and persists changes", async () => {
+  it("defaults to true, persists opt-out, and resets on clear", async () => {
     const s = await freshStore();
-    expect(s.getWebAccessDesired()).toBe(false);
-    s.setWebAccessDesired(true);
     expect(s.getWebAccessDesired()).toBe(true);
+    s.setWebAccessDesired(false);
+    expect(s.getWebAccessDesired()).toBe(false);
     const storage = localStorage;
     vi.resetModules();
     vi.stubGlobal("localStorage", storage);
     const reloaded = await import("./store");
+    expect(reloaded.getWebAccessDesired()).toBe(false);
+    reloaded.clearWebAccessDesired();
     expect(reloaded.getWebAccessDesired()).toBe(true);
   });
 });

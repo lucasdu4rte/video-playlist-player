@@ -136,7 +136,7 @@ pub fn setup(app: &tauri::App) -> tauri::Result<()> {
     Ok(())
 }
 
-fn labels_for(signed_in: bool, sharing: bool, busy: bool) -> TrayLabels {
+fn labels_for(signed_in: bool, sharing: bool, busy: bool, degraded: bool) -> TrayLabels {
     if !signed_in {
         return TrayLabels {
             status: "Web access: Sign in required",
@@ -147,18 +147,26 @@ fn labels_for(signed_in: bool, sharing: bool, busy: bool) -> TrayLabels {
     }
     if busy {
         return TrayLabels {
-            status: "Web access: Starting…",
-            toggle: "Starting Web access…",
+            status: "Web access: Connecting…",
+            toggle: "Connecting Web access…",
             toggle_enabled: false,
-            tooltip: "Video Playlist Player — Starting web access…",
+            tooltip: "Video Playlist Player — Connecting web access…",
+        };
+    }
+    if degraded {
+        return TrayLabels {
+            status: "Web access: Connection issue",
+            toggle: "Retry Web access",
+            toggle_enabled: true,
+            tooltip: "Video Playlist Player — Web access connection issue",
         };
     }
     if sharing {
         return TrayLabels {
-            status: "Web access: On",
+            status: "Web access: Online",
             toggle: "Turn off Web access",
             toggle_enabled: true,
-            tooltip: "Video Playlist Player — Web access on",
+            tooltip: "Video Playlist Player — Web access online",
         };
     }
     TrayLabels {
@@ -176,13 +184,14 @@ pub fn tray_set_state(
     signed_in: bool,
     sharing: bool,
     busy: bool,
+    degraded: bool,
     web_origin: Option<String>,
 ) {
-    let labels = labels_for(signed_in, sharing, busy);
+    let labels = labels_for(signed_in, sharing, busy, degraded);
     let has_origin = web_origin.as_deref().is_some_and(|u| !u.is_empty());
     state
         .sharing_active
-        .store(signed_in && (sharing || busy), Ordering::SeqCst);
+        .store(signed_in && (sharing || busy || degraded), Ordering::SeqCst);
     *state.web_origin.lock().unwrap() = web_origin;
 
     if let Some(items) = state.items.lock().unwrap().as_ref() {
@@ -213,9 +222,9 @@ mod tests {
     use std::sync::atomic::Ordering;
 
     #[test]
-    fn tray_labels_reflect_signed_out_idle_busy_and_active_states() {
+    fn tray_labels_reflect_signed_out_idle_busy_degraded_and_active_states() {
         assert_eq!(
-            labels_for(false, false, false),
+            labels_for(false, false, false, false),
             TrayLabels {
                 status: "Web access: Sign in required",
                 toggle: "Sign in to share on web",
@@ -224,7 +233,7 @@ mod tests {
             }
         );
         assert_eq!(
-            labels_for(true, false, false),
+            labels_for(true, false, false, false),
             TrayLabels {
                 status: "Web access: Off",
                 toggle: "Turn on Web access",
@@ -233,21 +242,30 @@ mod tests {
             }
         );
         assert_eq!(
-            labels_for(true, false, true),
+            labels_for(true, false, true, false),
             TrayLabels {
-                status: "Web access: Starting…",
-                toggle: "Starting Web access…",
+                status: "Web access: Connecting…",
+                toggle: "Connecting Web access…",
                 toggle_enabled: false,
-                tooltip: "Video Playlist Player — Starting web access…",
+                tooltip: "Video Playlist Player — Connecting web access…",
             }
         );
         assert_eq!(
-            labels_for(true, true, false),
+            labels_for(true, false, false, true),
             TrayLabels {
-                status: "Web access: On",
+                status: "Web access: Connection issue",
+                toggle: "Retry Web access",
+                toggle_enabled: true,
+                tooltip: "Video Playlist Player — Web access connection issue",
+            }
+        );
+        assert_eq!(
+            labels_for(true, true, false, false),
+            TrayLabels {
+                status: "Web access: Online",
                 toggle: "Turn off Web access",
                 toggle_enabled: true,
-                tooltip: "Video Playlist Player — Web access on",
+                tooltip: "Video Playlist Player — Web access online",
             }
         );
     }

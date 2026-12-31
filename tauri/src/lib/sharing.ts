@@ -18,12 +18,20 @@ import {
   tunnelStatus,
   type FileNode,
 } from "@/lib/platform";
-import { Recents, getWebAccessDesired, setWebAccessDesired } from "@/lib/store";
+import {
+  Recents,
+  clearWebAccessDesired,
+  getWebAccessDesired,
+  setWebAccessDesired,
+} from "@/lib/store";
 import { getSupabase, supabaseConfigured } from "@/lib/supabase";
 import { rememberLibrary } from "@/lib/sync";
 
+export type SharingStatus = "disabled" | "starting" | "online" | "degraded";
+
 const HEARTBEAT_MS = 60_000;
 const HEARTBEAT_MIN_GAP_MS = 40_000;
+const RETRY_DELAYS_MS = [15_000, 30_000, 60_000];
 const WEB_ORIGIN: string | null = import.meta.env.VITE_WEB_ORIGIN || null;
 
 // Module state is replaced, never mutated, so the getters below work as
@@ -36,19 +44,32 @@ let starting = false;
 let pendingStart: Promise<string> | null = null;
 let sharingGeneration = 0;
 let accountGeneration = 0;
+let desired = getWebAccessDesired();
+let needsInstall = false;
 let lastError: string | null = null;
 let heartbeat: ReturnType<typeof setInterval> | null = null;
+let retryTimer: ReturnType<typeof setTimeout> | null = null;
+let retryAttempt = 0;
 let lastHeartbeatAt = 0;
 let refreshingTrees = false;
 const lastPublishedTree = new Map<string, string>();
 const listeners = new Set<() => void>();
 const installRequestListeners = new Set<(downloadBytes: number) => void>();
 
+export function sharingStatus(): SharingStatus {
+  if (!account || !desired) return "disabled";
+  if (starting) return "starting";
+  if (tunnelUrl && !lastError) return "online";
+  return "degraded";
+}
+
 function syncTray() {
+  const status = sharingStatus();
   void setTrayState({
     signedIn: account !== null,
-    sharing: tunnelUrl !== null,
-    busy: starting,
+    sharing: status === "online",
+    busy: status === "starting",
+    degraded: status === "degraded",
     webOrigin: WEB_ORIGIN,
   }).catch(() => {});
 }
@@ -84,12 +105,20 @@ export function isSharing(): boolean {
   return tunnelUrl !== null;
 }
 
+export function isSharingEnabled(): boolean {
+  return desired;
+}
+
 export function isSharingStarting(): boolean {
   return starting;
 }
 
 export function sharingError(): string | null {
   return lastError;
+}
+
+export function sharingNeedsInstall(): boolean {
+  return needsInstall;
 }
 
 export function errorMessage(e: unknown): string {
@@ -121,6 +150,23 @@ function sharedLibraries(): { id: string; root: string }[] {
   });
 }
 
+function clearRetry() {
+  if (retryTimer !== null) clearTimeout(retryTimer);
+  retryTimer = null;
+}
+
+function scheduleReconnect() {
+  if (!account || !desired || needsInstall || starting || tunnelUrl) return;
+  if (retryTimer !== null) return;
+  const delay = RETRY_DELAYS_MS[Math.min(retryAttempt, RETRY_DELAYS_MS.length - 1)];
+  retryAttempt++;
+  retryTimer = setTimeout(() => {
+    retryTimer = null;
+    if (!account || !desired || needsInstall || starting || tunnelUrl) return;
+    enableSharing(account).catch((e) => console.error("reconnect web access failed", e));
+  }, delay);
+}
+
 async function requireOk(query: PromiseLike<{ error: unknown }>) {
   const { error } = await query;
   if (error) throw error;
@@ -138,6 +184,10 @@ async function publishHost() {
         { onConflict: "owner_id" }
       )
   );
+  if (lastError !== null) {
+    lastError = null;
+    changed();
+  }
 }
 
 async function deleteHost(ownerId: string) {
@@ -224,7 +274,11 @@ export async function syncSharedLibrary(libraryId: string): Promise<void> {
 function runHeartbeatTick() {
   if (!account || !tunnelUrl) return;
   if (Date.now() - lastHeartbeatAt < HEARTBEAT_MIN_GAP_MS) return;
-  publishHost().catch((e) => console.error("host heartbeat failed", e));
+  publishHost().catch((e) => {
+    console.error("host heartbeat failed", e);
+    lastError = errorMessage(e);
+    changed();
+  });
   refreshSharedTrees().catch((e) => console.error("tree refresh failed", e));
 }
 
@@ -234,7 +288,11 @@ async function startSharingInternal(owner: Account, gen: number): Promise<string
   try {
     const status = await tunnelStatus();
     if (cancelled()) throw new Error("Web access start cancelled");
-    if (!status.installed) throw new Error("cloudflared is not installed");
+    if (!status.installed) {
+      needsInstall = true;
+      throw new Error("cloudflared is not installed");
+    }
+    needsInstall = false;
 
     await ensureOnWebLoaded(owner);
     if (cancelled()) throw new Error("Web access start cancelled");
@@ -259,9 +317,10 @@ async function startSharingInternal(owner: Account, gen: number): Promise<string
       throw new Error("Web access start cancelled");
     }
 
-    setWebAccessDesired(true);
     starting = false;
     lastError = null;
+    retryAttempt = 0;
+    clearRetry();
     if (heartbeat) clearInterval(heartbeat);
     heartbeat = setInterval(runHeartbeatTick, HEARTBEAT_MS);
     changed();
@@ -276,6 +335,7 @@ async function startSharingInternal(owner: Account, gen: number): Promise<string
     await disableSharing({ preservePreference: true });
     lastError = errorMessage(e);
     changed();
+    scheduleReconnect();
     throw e;
   } finally {
     if (gen === sharingGeneration) pendingStart = null;
@@ -283,7 +343,20 @@ async function startSharingInternal(owner: Account, gen: number): Promise<string
 }
 
 export function enableSharing(owner: Account): Promise<string> {
-  if (tunnelUrl) return Promise.resolve(tunnelUrl);
+  desired = true;
+  setWebAccessDesired(true);
+  clearRetry();
+  if (tunnelUrl) {
+    if (lastError) {
+      lastError = null;
+      changed();
+      void publishHost().catch((e) => {
+        lastError = errorMessage(e);
+        changed();
+      });
+    }
+    return Promise.resolve(tunnelUrl);
+  }
   if (pendingStart) return pendingStart;
 
   account = owner;
@@ -299,7 +372,13 @@ export function enableSharing(owner: Account): Promise<string> {
 export async function disableSharing(options?: { preservePreference?: boolean }): Promise<void> {
   sharingGeneration++;
   pendingStart = null;
-  if (!options?.preservePreference) setWebAccessDesired(false);
+  clearRetry();
+  if (!options?.preservePreference) {
+    desired = false;
+    setWebAccessDesired(false);
+    needsInstall = false;
+    retryAttempt = 0;
+  }
   if (heartbeat) clearInterval(heartbeat);
   heartbeat = null;
   lastHeartbeatAt = 0;
@@ -353,18 +432,17 @@ export async function setOnWeb(libraryId: string, value: boolean): Promise<void>
   }
 }
 
-async function handleTrayToggleWeb() {
+export async function requestEnableSharing(): Promise<void> {
   if (starting || !account) return;
-  if (isSharing()) {
-    await disableSharing();
-    return;
-  }
   try {
     const status = await tunnelStatus();
     if (status.installed) {
+      needsInstall = false;
       await enableSharing(account);
       return;
     }
+    needsInstall = true;
+    changed();
     await showMainWindow();
     for (const listener of installRequestListeners) listener(status.downloadBytes);
   } catch (e) {
@@ -373,27 +451,41 @@ async function handleTrayToggleWeb() {
   }
 }
 
+async function handleTrayToggleWeb() {
+  if (starting || !account) return;
+  if (desired && isSharing()) {
+    await disableSharing();
+    return;
+  }
+  await requestEnableSharing();
+}
+
 async function handleTunnelExited() {
   if (!tunnelUrl) return;
   await disableSharing({ preservePreference: true });
-  lastError = "Cloudflare tunnel stopped unexpectedly";
+  lastError = "Cloudflare tunnel disconnected — reconnecting…";
   changed();
+  scheduleReconnect();
 }
 
 async function applyAccount(next: Account | null) {
   const gen = ++accountGeneration;
   if (!next) {
-    if (isSharing() || starting) await disableSharing();
-    else setWebAccessDesired(false);
+    if (isSharing() || starting) await disableSharing({ preservePreference: true });
+    clearWebAccessDesired();
+    desired = getWebAccessDesired();
     account = null;
     onWeb = new Set();
     onWebLoadedFor = null;
+    needsInstall = false;
     lastError = null;
+    retryAttempt = 0;
     lastPublishedTree.clear();
     changed();
     return;
   }
   account = next;
+  desired = getWebAccessDesired();
   changed();
 
   const loaded = await loadOnWeb(next);
@@ -407,11 +499,18 @@ async function applyAccount(next: Account | null) {
     void refreshSharedTrees();
     return;
   }
-  if (!getWebAccessDesired() || starting) return;
+  if (!desired || starting) return;
 
   const status = await tunnelStatus().catch(() => null);
-  if (gen !== accountGeneration || !status?.installed || account?.userId !== next.userId) return;
-  enableSharing(next).catch((e) => console.error("auto-resume web access failed", e));
+  if (gen !== accountGeneration || account?.userId !== next.userId) return;
+  if (!status?.installed) {
+    needsInstall = true;
+    lastError = "Download cloudflared to share on the web";
+    changed();
+    return;
+  }
+  needsInstall = false;
+  enableSharing(next).catch((e) => console.error("auto-start web access failed", e));
 }
 
 export function trackAccount(): () => void {
@@ -434,17 +533,33 @@ export function trackAccount(): () => void {
   const onFocus = () => {
     if (isSharing()) refreshSharedTrees().catch(report);
   };
+  const onOnline = () => {
+    if (!account || !desired || needsInstall || starting) return;
+    if (tunnelUrl) {
+      publishHost().catch((e) => {
+        lastError = errorMessage(e);
+        changed();
+      });
+      return;
+    }
+    retryAttempt = 0;
+    clearRetry();
+    enableSharing(account).catch(report);
+  };
   const onUnload = () => {
     void disableSharing({ preservePreference: true });
   };
   window.addEventListener("focus", onFocus);
+  window.addEventListener("online", onOnline);
   window.addEventListener("beforeunload", onUnload);
   return () => {
     unsubscribe();
+    clearRetry();
     void unlistenTray.then((fn) => fn());
     void unlistenHeartbeat.then((fn) => fn());
     void unlistenTunnelExit.then((fn) => fn());
     window.removeEventListener("focus", onFocus);
+    window.removeEventListener("online", onOnline);
     window.removeEventListener("beforeunload", onUnload);
   };
 }

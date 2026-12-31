@@ -19,6 +19,7 @@ import {
   type SubtitleTrack,
 } from "@/lib/platform";
 import { MediaUnavailableError, type MediaFailure } from "@/lib/host";
+import { isValidEndedDuration, shouldPreferNativeHLS } from "@/lib/hlsSupport";
 import { Button } from "@/components/ui/button";
 
 function mimeFor(path: string) {
@@ -206,7 +207,7 @@ export function Player({
         crossOrigin={mode === "web" ? "anonymous" : undefined}
         autoPlay={autoPlay}
         playsInline
-        preferNativeHLS
+        preferNativeHLS={shouldPreferNativeHLS(mode)}
         streamType="on-demand"
         playbackRate={speed}
         onLoadedMetadata={() => {
@@ -227,7 +228,11 @@ export function Player({
           }
         }}
         onTimeUpdate={({ currentTime }) => onProgress(currentTime)}
-        onEnded={onEnded}
+        onEnded={() => {
+          const duration = playerRef.current?.state.duration ?? 0;
+          if (!isValidEndedDuration(duration)) return;
+          onEnded();
+        }}
         onError={() => setSource({ status: "failed", reason: "unplayable" })}
         onPlay={() => {
           onPlayingChange(true);

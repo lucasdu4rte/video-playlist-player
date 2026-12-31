@@ -1,5 +1,5 @@
 import { useEffect, useState, useSyncExternalStore } from "react";
-import { Check, Copy, Globe, Loader2 } from "lucide-react";
+import { Check, Cloud, CloudAlert, CloudOff, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
   Dialog,
@@ -14,82 +14,62 @@ import {
   TooltipContent,
   TooltipTrigger,
 } from "@/components/ui/tooltip";
-import { installTunnel, tunnelStatus } from "@/lib/platform";
+import { installTunnel } from "@/lib/platform";
 import {
-  disableSharing,
   enableSharing,
   errorMessage,
-  isSharing,
-  isSharingStarting,
   onNeedsTunnelInstall,
+  requestEnableSharing,
   sharingAccount,
   sharingError,
+  sharingNeedsInstall,
+  sharingStatus,
   subscribeSharing,
+  type SharingStatus,
 } from "@/lib/sharing";
 
 const WEB_ORIGIN = import.meta.env.VITE_WEB_ORIGIN ?? "";
 
-type LocalPhase =
+type InstallPhase =
   | { kind: "idle" }
   | { kind: "confirm"; downloadBytes: number }
   | { kind: "installing"; downloadBytes: number }
-  | { kind: "error"; message: string };
-
-type Phase =
-  | { kind: "off" }
-  | { kind: "confirm"; downloadBytes: number }
-  | { kind: "installing"; downloadBytes: number }
-  | { kind: "starting" }
-  | { kind: "on" }
   | { kind: "error"; message: string };
 
 function megabytes(bytes: number) {
   return `${Math.round(bytes / 1_000_000)} MB`;
 }
 
-function resolvePhase(
-  local: LocalPhase,
-  sharing: boolean,
-  starting: boolean,
-  externalError: string | null
-): Phase {
-  if (local.kind === "confirm" || local.kind === "installing") return local;
-  if (starting) return { kind: "starting" };
-  if (sharing) return { kind: "on" };
-  if (local.kind === "error") return local;
-  if (externalError) return { kind: "error", message: externalError };
-  return { kind: "off" };
+function resolveEffectiveStatus(phase: InstallPhase, status: SharingStatus): SharingStatus {
+  if (phase.kind === "installing") return "starting";
+  if (phase.kind === "error") return "degraded";
+  return status;
 }
 
-export function SharingControl() {
+type Props = {
+  onOpenSettings?: () => void;
+};
+
+export function SharingControl({ onOpenSettings }: Props) {
   const account = useSyncExternalStore(subscribeSharing, sharingAccount);
-  const sharing = useSyncExternalStore(subscribeSharing, isSharing);
-  const starting = useSyncExternalStore(subscribeSharing, isSharingStarting);
+  const status = useSyncExternalStore(subscribeSharing, sharingStatus);
   const externalError = useSyncExternalStore(subscribeSharing, sharingError);
-  const [localPhase, setLocalPhase] = useState<LocalPhase>({ kind: "idle" });
+  const needsInstall = useSyncExternalStore(subscribeSharing, sharingNeedsInstall);
+  const [installPhase, setInstallPhase] = useState<InstallPhase>({ kind: "idle" });
   const [copied, setCopied] = useState(false);
 
-  const fail = (e: unknown) => setLocalPhase({ kind: "error", message: errorMessage(e) });
-
-  const start = async (owner = account) => {
-    if (!owner) return;
-    setLocalPhase({ kind: "idle" });
-    try {
-      await enableSharing(owner);
-    } catch (e) {
-      fail(e);
-    }
-  };
-
   const install = async (downloadBytes: number) => {
-    setLocalPhase({ kind: "installing", downloadBytes });
+    setInstallPhase({ kind: "installing", downloadBytes });
     try {
       await installTunnel();
     } catch (e) {
-      fail(e);
+      setInstallPhase({ kind: "error", message: errorMessage(e) });
       return;
     }
-    await start();
+    setInstallPhase({ kind: "idle" });
+    if (account) {
+      enableSharing(account).catch(() => {});
+    }
   };
 
   useEffect(() => {
@@ -98,66 +78,70 @@ export function SharingControl() {
         void install(0);
         return;
       }
-      setLocalPhase({ kind: "confirm", downloadBytes });
+      setInstallPhase({ kind: "confirm", downloadBytes });
     });
   }, [account]);
 
   if (!account) return null;
 
-  const current = resolvePhase(localPhase, sharing, starting, externalError);
-  const pendingDownload = current.kind === "confirm" ? current.downloadBytes : 0;
+  const pendingDownload = installPhase.kind === "confirm" ? installPhase.downloadBytes : 0;
+  const effectiveStatus = resolveEffectiveStatus(installPhase, status);
+  const detailMessage =
+    installPhase.kind === "error" ? installPhase.message : externalError;
 
-  const turnOn = async () => {
-    try {
-      const status = await tunnelStatus();
-      if (status.installed) return await start(account);
-      // No pinned build for this platform: let the install call report why.
-      if (status.downloadBytes === 0) return await install(0);
-      setLocalPhase({ kind: "confirm", downloadBytes: status.downloadBytes });
-    } catch (e) {
-      fail(e);
+  const handleClick = async () => {
+    if (effectiveStatus === "online") {
+      if (WEB_ORIGIN) {
+        await navigator.clipboard.writeText(WEB_ORIGIN);
+        setCopied(true);
+        setTimeout(() => setCopied(false), 1500);
+        return;
+      }
+      onOpenSettings?.();
+      return;
+    }
+    if (effectiveStatus === "degraded") {
+      setInstallPhase({ kind: "idle" });
+      await requestEnableSharing();
+      return;
+    }
+    if (effectiveStatus === "disabled") {
+      onOpenSettings?.();
     }
   };
 
-  const turnOff = async () => {
-    setLocalPhase({ kind: "idle" });
-    await disableSharing();
-  };
-
-  const copyLink = async () => {
-    await navigator.clipboard.writeText(WEB_ORIGIN);
-    setCopied(true);
-    setTimeout(() => setCopied(false), 1500);
-  };
+  const tooltip = tooltipFor(
+    effectiveStatus,
+    copied,
+    needsInstall,
+    detailMessage,
+    installPhase.kind === "installing" ? installPhase.downloadBytes : null
+  );
 
   return (
     <>
-      <StatusButton
-        phase={current}
-        onTurnOn={() => void turnOn()}
-        onTurnOff={() => void turnOff()}
-      />
-
-      {current.kind === "on" && WEB_ORIGIN && (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              onClick={() => void copyLink()}
-              aria-label="Copy web link"
-              className="text-muted-foreground"
-            >
-              {copied ? <Check className="size-[18px]" /> : <Copy className="size-[18px]" />}
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>{copied ? "Copied" : WEB_ORIGIN}</TooltipContent>
-        </Tooltip>
-      )}
+      <Tooltip>
+        <TooltipTrigger asChild>
+          <Button
+            variant="ghost"
+            size="icon"
+            disabled={effectiveStatus === "starting"}
+            onClick={() => void handleClick()}
+            aria-label={tooltip.aria}
+            className="relative"
+          >
+            <StatusIcon status={effectiveStatus} copied={copied} />
+          </Button>
+        </TooltipTrigger>
+        <TooltipContent className="max-w-72">
+          <div className="font-medium">{tooltip.title}</div>
+          {tooltip.hint && <div className="mt-0.5 text-[11px] opacity-80">{tooltip.hint}</div>}
+        </TooltipContent>
+      </Tooltip>
 
       <Dialog
-        open={current.kind === "confirm"}
-        onOpenChange={(open) => !open && setLocalPhase({ kind: "idle" })}
+        open={installPhase.kind === "confirm"}
+        onOpenChange={(open) => !open && setInstallPhase({ kind: "idle" })}
       >
         <DialogContent>
           <DialogHeader>
@@ -168,7 +152,7 @@ export function SharingControl() {
             </DialogDescription>
           </DialogHeader>
           <DialogFooter>
-            <Button variant="secondary" onClick={() => setLocalPhase({ kind: "idle" })}>
+            <Button variant="secondary" onClick={() => setInstallPhase({ kind: "idle" })}>
               Cancel
             </Button>
             <Button onClick={() => void install(pendingDownload)}>
@@ -181,80 +165,70 @@ export function SharingControl() {
   );
 }
 
-function StatusButton({
-  phase,
-  onTurnOn,
-  onTurnOff,
-}: {
-  phase: Phase;
-  onTurnOn: () => void;
-  onTurnOff: () => void;
-}) {
-  switch (phase.kind) {
-    case "installing":
+function StatusIcon({ status, copied }: { status: SharingStatus; copied: boolean }) {
+  if (copied) {
+    return <Check className="size-[18px] text-emerald-500" />;
+  }
+  switch (status) {
+    case "online":
       return (
-        <Button variant="ghost" size="sm" disabled aria-label="Downloading cloudflared">
-          <Loader2 className="animate-spin" />
-          <span className="hidden sm:inline">
-            Downloading cloudflared ({megabytes(phase.downloadBytes)})…
-          </span>
-        </Button>
+        <span className="relative inline-flex items-center justify-center">
+          <Cloud className="size-[18px] text-emerald-500" />
+          <span className="absolute -bottom-0.5 -right-0.5 size-2 rounded-full bg-emerald-500 ring-2 ring-chrome" />
+        </span>
       );
     case "starting":
       return (
-        <Button variant="ghost" size="sm" disabled aria-label="Starting web access">
-          <Loader2 className="animate-spin" />
-          <span className="hidden sm:inline">Starting web access…</span>
-        </Button>
+        <span className="relative inline-flex items-center justify-center text-amber-500">
+          <Loader2 className="size-[18px] animate-spin" />
+        </span>
       );
-    case "on":
-      return (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onTurnOff}
-              aria-label="Turn off web access"
-              className="text-primary"
-            >
-              <Globe />
-              <span className="hidden sm:inline">Web access on</span>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Turn off web access</TooltipContent>
-        </Tooltip>
-      );
-    case "error":
-      return (
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="sm"
-              onClick={onTurnOn}
-              aria-label="Web access failed, retry"
-              className="text-destructive"
-            >
-              <Globe />
-              <span className="hidden sm:inline">Web access failed · Retry</span>
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent className="max-w-80">{phase.message}</TooltipContent>
-        </Tooltip>
-      );
+    case "degraded":
+      return <CloudAlert className="size-[18px] text-amber-500" />;
     default:
-      return (
-        <Button
-          variant="ghost"
-          size="sm"
-          onClick={onTurnOn}
-          aria-label="Web access"
-          className="text-muted-foreground"
-        >
-          <Globe />
-          <span className="hidden sm:inline">Web access</span>
-        </Button>
-      );
+      return <CloudOff className="size-[18px] text-muted-foreground" />;
+  }
+}
+
+function tooltipFor(
+  status: SharingStatus,
+  copied: boolean,
+  needsInstall: boolean,
+  error: string | null,
+  installingBytes: number | null
+): { aria: string; title: string; hint?: string } {
+  if (copied) {
+    return { aria: "Web link copied", title: "Web link copied", hint: WEB_ORIGIN || undefined };
+  }
+  if (installingBytes !== null) {
+    return {
+      aria: "Downloading cloudflared",
+      title: `Downloading cloudflared (${megabytes(installingBytes)})…`,
+    };
+  }
+  switch (status) {
+    case "online":
+      return {
+        aria: "Web access online",
+        title: "Web access online",
+        hint: WEB_ORIGIN ? `Click to copy ${WEB_ORIGIN}` : "Streaming available on the web",
+      };
+    case "starting":
+      return {
+        aria: "Connecting web access",
+        title: "Connecting web access…",
+      };
+    case "degraded":
+      return {
+        aria: "Web access connection issue",
+        title: needsInstall ? "Web access needs setup" : "Web access connection issue",
+        hint: error ? `${error} · Click to retry` : "Click to retry",
+      };
+    default:
+      return {
+        aria: "Web access disabled",
+        title: "Web access disabled",
+        hint: "Open Settings to turn it back on",
+      };
   }
 }
