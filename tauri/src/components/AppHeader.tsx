@@ -17,6 +17,7 @@ type Props = {
   canGoBack: boolean;
   onHome: () => void;
   onShowShortcuts: () => void;
+  onShowSettings?: () => void;
   account: Account | null;
   onSignIn: () => void;
   hostOffline?: boolean;
@@ -28,6 +29,7 @@ export function AppHeader({
   canGoBack,
   onHome,
   onShowShortcuts,
+  onShowSettings,
   account,
   onSignIn,
   hostOffline,
@@ -85,7 +87,7 @@ export function AppHeader({
       </div>
 
       <div className="flex items-center justify-end gap-0.5 sm:gap-1">
-        <SharingControl />
+        <SharingControl onOpenSettings={onShowSettings} />
         {onShowLibrary && (
           <Tooltip>
             <TooltipTrigger asChild>
@@ -117,20 +119,22 @@ export function AppHeader({
           </TooltipTrigger>
           <TooltipContent>Keyboard shortcuts</TooltipContent>
         </Tooltip>
-        <Tooltip>
-          <TooltipTrigger asChild>
-            <Button
-              variant="ghost"
-              size="icon"
-              aria-label="Settings"
-              className="hidden text-muted-foreground sm:inline-flex"
-              disabled
-            >
-              <Settings2 className="size-[18px]" />
-            </Button>
-          </TooltipTrigger>
-          <TooltipContent>Settings (not implemented)</TooltipContent>
-        </Tooltip>
+        {onShowSettings && (
+          <Tooltip>
+            <TooltipTrigger asChild>
+              <Button
+                variant="ghost"
+                size="icon"
+                onClick={onShowSettings}
+                aria-label="Settings"
+                className="text-muted-foreground"
+              >
+                <Settings2 className="size-[18px]" />
+              </Button>
+            </TooltipTrigger>
+            <TooltipContent>Settings</TooltipContent>
+          </Tooltip>
+        )}
       </div>
     </header>
   );

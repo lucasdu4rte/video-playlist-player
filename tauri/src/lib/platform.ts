@@ -241,6 +241,7 @@ export type TrayStatePayload = {
   signedIn: boolean;
   sharing: boolean;
   busy: boolean;
+  degraded: boolean;
   webOrigin: string | null;
 };
 
