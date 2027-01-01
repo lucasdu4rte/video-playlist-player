@@ -400,13 +400,13 @@ async fn subtitle(
     let Ok(subs_dir) = media::subs_dir_for(&state.cache_dir, &file) else {
         return StatusCode::NOT_FOUND.into_response();
     };
-    let Ok(bytes) = std::fs::read(subs_dir.join(asset)) else {
+    let Ok(vtt) = crate::vtt::read_sanitized(&subs_dir.join(asset)) else {
         return StatusCode::NOT_FOUND.into_response();
     };
     Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "text/vtt; charset=utf-8")
-        .body(Body::from(bytes))
+        .body(Body::from(vtt))
         .unwrap()
 }
 
@@ -579,6 +579,32 @@ mod tests {
         )
         .await;
         assert_eq!(bad.status(), StatusCode::NOT_FOUND);
+    }
+
+    #[tokio::test]
+    async fn serves_cached_subtitles_with_markup_made_inert() {
+        let lib = library();
+        let cache = tempfile::tempdir().unwrap();
+        let mkv = lib.path().join(MKV_REL);
+        let subs_dir = media::subs_dir_for(cache.path(), &mkv).unwrap();
+        std::fs::create_dir_all(&subs_dir).unwrap();
+        std::fs::write(
+            subs_dir.join("emb_0.vtt"),
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n&lt;img src=x onerror=alert(1)&gt;\n",
+        )
+        .unwrap();
+
+        let response = get(
+            app_with_cache(lib.path(), cache.path()),
+            &signed_sub_uri(MKV_REL, "emb_0.vtt"),
+            None,
+        )
+        .await;
+        assert_eq!(response.status(), StatusCode::OK);
+        let body = to_bytes(response.into_body(), usize::MAX).await.unwrap();
+        let text = String::from_utf8(body.to_vec()).unwrap();
+        assert!(text.contains("&amp;lt;img src=x onerror=alert(1)>"));
+        assert!(!text.contains("\n&lt;img"));
     }
 
     #[tokio::test]

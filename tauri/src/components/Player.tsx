@@ -4,6 +4,7 @@ import {
   MediaPlayer,
   MediaProvider,
   Track,
+  isHLSProvider,
   type MediaPlayerInstance,
 } from "@vidstack/react";
 import {
@@ -210,6 +211,9 @@ export function Player({
         preferNativeHLS={shouldPreferNativeHLS(mode)}
         streamType="on-demand"
         playbackRate={speed}
+        onProviderChange={(provider) => {
+          if (isHLSProvider(provider)) provider.library = () => import("hls.js");
+        }}
         onLoadedMetadata={() => {
           const p = playerRef.current;
           if (!p) return;
@@ -262,8 +266,10 @@ export function Player({
             />
           ))}
         </MediaProvider>
+        {/* The Cast button loads Google's SDK from gstatic.com, which neither CSP allows; without it the button would do nothing. */}
         <DefaultVideoLayout
           icons={defaultLayoutIcons}
+          slots={{ googleCastButton: null }}
           smallLayoutWhen={({ width }) => width < 576}
         />
       </MediaPlayer>

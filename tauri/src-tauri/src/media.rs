@@ -187,12 +187,13 @@ fn playlist_response(path: &Path, uri: &tauri::http::Uri) -> Response<Cow<'stati
 }
 
 fn vtt_response(path: &Path) -> Response<Cow<'static, [u8]>> {
-    let Ok(bytes) = std::fs::read(path) else {
+    let Ok(vtt) = crate::vtt::read_sanitized(path) else {
         return Response::builder()
             .status(StatusCode::NOT_FOUND)
             .body(Cow::Borrowed(b"missing".as_slice()))
             .unwrap();
     };
+    let bytes = vtt.into_bytes();
     Response::builder()
         .status(StatusCode::OK)
         .header(CONTENT_TYPE, "text/vtt; charset=utf-8")
@@ -851,6 +852,26 @@ mod tests {
         assert_eq!(status, 206);
         assert!(body.len() <= 1024 * 1024);
         assert!(body.len() < 3 * 1024 * 1024);
+    }
+
+    #[test]
+    fn desktop_subtitle_response_has_markup_made_inert() {
+        let dir = tempdir().unwrap();
+        let path = dir.path().join("side_0.vtt");
+        fs::write(
+            &path,
+            "WEBVTT\n\n00:00:01.000 --> 00:00:02.000\n&lt;img src=x onerror=alert(1)&gt;\n",
+        )
+        .unwrap();
+
+        let response = vtt_response(&path);
+        let body = String::from_utf8(response.body().to_vec()).unwrap();
+        assert!(body.contains("&amp;lt;img src=x onerror=alert(1)>"));
+        assert!(!body.contains("\n&lt;img"));
+        assert_eq!(
+            response.headers().get(CONTENT_LENGTH).unwrap().to_str().unwrap(),
+            body.len().to_string()
+        );
     }
 
     #[test]

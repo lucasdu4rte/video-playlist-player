@@ -44,6 +44,7 @@ Technical guide for working in this project. Focused on patterns, setup, and com
 
 - The control chrome comes from Vidstack's `DefaultVideoLayout`. Style it through Vidstack's own CSS variables rather than overriding its internals; the only hand-written player CSS left is the `.player-flash` badge in `index.css`, which is ours
 - `@vidstack/react`'s npm `latest` tag still points at the abandoned 0.6.15 (React 18 only). The current line ships under `next`, so keep the explicit `^1.15.6` in `package.json` — a bare `npm install @vidstack/react` installs the old one
+- hls.js is bundled and handed to Vidstack through `provider.library` in `Player.tsx`. Without that, Vidstack fetches it from jsDelivr at runtime, which the web CSP in `vercel.json` blocks
 - `Player.tsx` keeps a stable prop API (`onEnded`, `onProgress`, `onDuration`, `onPlayingChange`, `onSpeedChange`, plus a `seekBy` handle) so the player can be swapped without touching `App.tsx`
 
 ### Tauri config
@@ -58,6 +59,7 @@ Technical guide for working in this project. Focused on patterns, setup, and com
 - Pull uses the server-stamped `synced_at` as its cursor; `updated_at` (device clock) only orders writes
 - The owner is the single row in `public.app_owner`; guests are rows in `public.allowed_emails`. Both are edited from Studio (`http://127.0.0.1:54323`) or `psql`
 - `supabase-js` is imported only through `getSupabase()` in `src/lib/supabase.ts`
+- `is_owner()` and `is_allowed()` refuse a session whose `amr` has a `password` entry: the app only signs people in by email code or Google, so nobody legitimate has one. The PC server refuses the same tokens in `server/jwt.rs`
 - Guest access requires a confirmed email: `[auth.email] enable_confirmations = true` and `is_allowed()` matches `auth.users.email_confirmed_at`, never the JWT email claim
 - Pulls page by keyset through `pull_video_state` / `pull_notes`; in-flight push batches persist in `syncInFlight.v1` so a crash mid-push re-sends them
 
