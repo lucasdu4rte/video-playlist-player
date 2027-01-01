@@ -1,4 +1,6 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
+import { motion } from "motion/react";
+import { Effect } from "@animate-ui/react/primitives/effects/effect";
 import {
   FolderOpen,
   Plus,
@@ -25,7 +27,9 @@ import {
   DialogHeader,
   DialogTitle,
 } from "@/components/ui/dialog";
+import { DropOverlay } from "@/components/DropOverlay";
 import { MiddleTruncate } from "@/components/MiddleTruncate";
+import { CARD_SPRING, EASE_OUT, staggerDelay } from "@/lib/motion";
 import { pathExists, revealInFinder } from "@/lib/platform";
 import {
   onWebLibraries,
@@ -103,6 +107,9 @@ export function Home({
   signedIn,
 }: Props) {
   const [dialog, setDialog] = useState<DialogState>(null);
+  const lastDialogRef = useRef<DialogState>(null);
+  if (dialog) lastDialogRef.current = dialog;
+  const displayedDialog = dialog ?? lastDialogRef.current;
   const [togglingWeb, setTogglingWeb] = useState<Set<string>>(() => new Set());
   const [shareError, setShareError] = useState<string | null>(null);
   const account = useSyncExternalStore(subscribeSharing, sharingAccount);
@@ -161,17 +168,19 @@ export function Home({
   return (
     <div className="relative min-h-0 flex-1 overflow-auto">
       <div className="mx-auto max-w-[1180px] px-4 pb-16 pt-8 sm:px-11 sm:pb-20 sm:pt-14">
-        <section className="flex flex-col gap-6 pb-10 sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:pb-14">
-          <div className="min-w-0">
-            <h1 className="text-3xl font-semibold tracking-[-0.04em] sm:text-5xl">
-              Folders
-            </h1>
-          </div>
-          <Button size="lg" className="shrink-0 self-start sm:self-auto" onClick={onOpenFolder}>
-            <Plus className="size-[18px]" />
-            Add folder
-          </Button>
-        </section>
+        <Effect fade slide={{ direction: "up", offset: 10 }}>
+          <section className="flex flex-col gap-6 pb-10 sm:flex-row sm:items-end sm:justify-between sm:gap-8 sm:pb-14">
+            <div className="min-w-0">
+              <h1 className="text-3xl font-semibold tracking-[-0.04em] sm:text-5xl">
+                Folders
+              </h1>
+            </div>
+            <Button size="lg" className="shrink-0 self-start sm:self-auto" onClick={onOpenFolder}>
+              <Plus className="size-[18px]" />
+              Add folder
+            </Button>
+          </section>
+        </Effect>
 
         <SectionHeading
           title="Recent"
@@ -194,36 +203,51 @@ export function Home({
         )}
 
         <div className="grid gap-4 sm:grid-cols-2">
-          {folders.map((folder) => {
+          {folders.map((folder, index) => {
             const id = Recents.libraryIdFor(folder.path);
             return (
-              <RecentCard
+              <Effect
                 key={folder.id}
-                folder={folder}
-                canShare={account !== null}
-                onWeb={shared.has(id)}
-                togglingWeb={togglingWeb.has(id)}
-                onOpen={() => void openFolder(folder)}
-                onReveal={() => void revealInFinder(folder.path)}
-                onRemove={() => requestRemove(folder)}
-                onToggleWeb={(value) => toggleWeb(folder, value)}
-              />
+                fade
+                slide={{ direction: "up", offset: 12 }}
+                delay={staggerDelay(index)}
+              >
+                <RecentCard
+                  folder={folder}
+                  canShare={account !== null}
+                  onWeb={shared.has(id)}
+                  togglingWeb={togglingWeb.has(id)}
+                  onOpen={() => void openFolder(folder)}
+                  onReveal={() => void revealInFinder(folder.path)}
+                  onRemove={() => requestRemove(folder)}
+                  onToggleWeb={(value) => toggleWeb(folder, value)}
+                />
+              </Effect>
             );
           })}
 
-          <button
-            onClick={onOpenFolder}
-            className="flex min-h-[220px] flex-col items-center justify-center gap-3 rounded-xl border border-dashed bg-card p-[18px] transition-colors hover:border-primary/50"
+          <Effect
+            fade
+            slide={{ direction: "up", offset: 12 }}
+            delay={staggerDelay(folders.length)}
           >
-            <span className="grid size-12 place-items-center rounded-full border border-dashed text-primary">
-              <Plus className="size-5" />
-            </span>
-            <strong className="text-base">Add folder</strong>
-          </button>
+            <motion.button
+              onClick={onOpenFolder}
+              whileHover={{ y: -2 }}
+              whileTap={{ scale: 0.985 }}
+              transition={CARD_SPRING}
+              className="flex min-h-[220px] w-full flex-col items-center justify-center gap-3 rounded-xl border border-dashed bg-card p-[18px] transition-colors hover:border-primary/50"
+            >
+              <span className="grid size-12 place-items-center rounded-full border border-dashed text-primary">
+                <Plus className="size-5" />
+              </span>
+              <strong className="text-base">Add folder</strong>
+            </motion.button>
+          </Effect>
         </div>
 
         {last && (
-          <>
+          <Effect fade slide={{ direction: "up", offset: 10 }} delay={80}>
             <SectionHeading
               className="mt-14"
               title="Continue watching"
@@ -232,22 +256,20 @@ export function Home({
               last={last}
               onResume={() => onResume(last.rootPath, last.path)}
             />
-          </>
+          </Effect>
         )}
       </div>
 
-      {dropping && (
-        <div className="pointer-events-none fixed inset-2 z-40 rounded-xl border-2 border-dashed border-primary" />
-      )}
+      <DropOverlay visible={dropping} />
 
       <Dialog open={!!dialog} onOpenChange={(o) => !o && setDialog(null)}>
         <DialogContent>
-          {dialog?.kind === "unavailable" && (
+          {displayedDialog?.kind === "unavailable" && (
             <>
               <DialogHeader>
                 <DialogTitle>Folder unavailable</DialogTitle>
                 <DialogDescription>
-                  “{dialog.folder.name}” was moved, deleted, or disconnected.
+                  “{displayedDialog.folder.name}” was moved, deleted, or disconnected.
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>
@@ -256,19 +278,19 @@ export function Home({
                 </Button>
                 <Button
                   variant="destructive"
-                  onClick={() => requestRemove(dialog.folder)}
+                  onClick={() => requestRemove(displayedDialog.folder)}
                 >
                   Remove
                 </Button>
               </DialogFooter>
             </>
           )}
-          {dialog?.kind === "confirm" && (
+          {displayedDialog?.kind === "confirm" && (
             <>
               <DialogHeader>
-                <DialogTitle>Remove “{dialog.candidate.folder.name}”?</DialogTitle>
+                <DialogTitle>Remove “{displayedDialog.candidate.folder.name}”?</DialogTitle>
                 <DialogDescription>
-                  {removalMessage(dialog.candidate, signedIn)}
+                  {removalMessage(displayedDialog.candidate, signedIn)}
                 </DialogDescription>
               </DialogHeader>
               <DialogFooter>
@@ -277,7 +299,7 @@ export function Home({
                 </Button>
                 <Button
                   variant="destructive"
-                  onClick={() => performRemove(dialog.candidate.folder)}
+                  onClick={() => performRemove(displayedDialog.candidate.folder)}
                 >
                   Remove
                 </Button>
@@ -358,12 +380,18 @@ function RecentCard({
   return (
     <ContextMenu>
       <ContextMenuTrigger asChild>
-        <div className="group relative">
-          <button
+        <motion.div
+          whileHover={{ y: -2 }}
+          transition={CARD_SPRING}
+          className="group relative"
+        >
+          <motion.button
             onClick={onOpen}
             title={folder.path}
+            whileTap={{ scale: 0.985 }}
+            transition={CARD_SPRING}
             className={cn(
-              "relative w-full rounded-xl border bg-card p-[18px] text-left transition-all hover:-translate-y-0.5 hover:border-primary/50",
+              "relative w-full rounded-xl border bg-card p-[18px] text-left transition-colors hover:border-primary/50",
               !available && "opacity-55"
             )}
           >
@@ -373,7 +401,7 @@ function RecentCard({
                 available ? "bg-primary-soft text-primary" : "bg-accent text-muted-foreground"
               )}
             >
-              <FolderOpen className="size-14" strokeWidth={1.4} />
+              <FolderOpen className="size-14 transition-transform duration-200 group-hover:scale-105" strokeWidth={1.4} />
               {watched > 0 && (
                 <span className="absolute right-3 top-3 rounded-md bg-background/80 px-2.5 py-1.5 text-[11px] text-muted-foreground">
                   {watched} watched
@@ -390,11 +418,13 @@ function RecentCard({
               </span>
             </div>
             <ChevronRight className="absolute bottom-5 right-5 size-[18px] text-muted-foreground opacity-0 transition-opacity group-hover:opacity-100" />
-          </button>
+          </motion.button>
 
           {canShare && (
-            <button
+            <motion.button
               type="button"
+              whileTap={{ scale: 0.95 }}
+              transition={CARD_SPRING}
               disabled={togglingWeb || (!available && !onWeb)}
               onClick={() => onToggleWeb(!onWeb)}
               title={onWeb ? "Available on web — click to stop sharing" : "Click to make available on web"}
@@ -412,9 +442,9 @@ function RecentCard({
                 <Globe className="size-3" />
               )}
               <span>{onWeb ? "On web" : "Share on web"}</span>
-            </button>
+            </motion.button>
           )}
-        </div>
+        </motion.div>
       </ContextMenuTrigger>
       <ContextMenuContent>
         <ContextMenuItem disabled={!available} onClick={onOpen}>
@@ -454,8 +484,11 @@ function ContinueCard({
   const done = Watched.contains(last.path);
 
   return (
-    <button
+    <motion.button
       onClick={onResume}
+      whileHover={{ y: -2 }}
+      whileTap={{ scale: 0.99 }}
+      transition={CARD_SPRING}
       className="flex w-full flex-col items-stretch gap-4 rounded-xl border bg-card p-3 text-left transition-colors hover:border-primary/50 sm:flex-row sm:items-center"
     >
       <span className="grid h-[120px] w-full shrink-0 place-items-center rounded-md bg-primary-soft text-primary sm:h-[82px] sm:w-[150px]">
@@ -472,13 +505,15 @@ function ContinueCard({
               : "Not finished"}
         </span>
         <span className="mt-1 h-1 overflow-hidden rounded-full bg-accent">
-          <span
+          <motion.span
             className="block h-full rounded-full bg-primary"
-            style={{ width: `${done ? 100 : pct}%` }}
+            initial={{ width: 0 }}
+            animate={{ width: `${done ? 100 : pct}%` }}
+            transition={{ duration: 0.45, ease: EASE_OUT }}
           />
         </span>
       </span>
       <Play className="mx-3 hidden size-5 shrink-0 text-primary sm:block" />
-    </button>
+    </motion.button>
   );
 }

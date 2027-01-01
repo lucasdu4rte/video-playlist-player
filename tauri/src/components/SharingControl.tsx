@@ -1,4 +1,4 @@
-import { useEffect, useState, useSyncExternalStore } from "react";
+import { useEffect, useRef, useState, useSyncExternalStore } from "react";
 import { Check, Cloud, CloudAlert, CloudOff, Loader2 } from "lucide-react";
 import { Button } from "@/components/ui/button";
 import {
@@ -56,6 +56,7 @@ export function SharingControl({ onOpenSettings }: Props) {
   const externalError = useSyncExternalStore(subscribeSharing, sharingError);
   const needsInstall = useSyncExternalStore(subscribeSharing, sharingNeedsInstall);
   const [installPhase, setInstallPhase] = useState<InstallPhase>({ kind: "idle" });
+  const lastDownloadBytesRef = useRef(0);
   const [copied, setCopied] = useState(false);
 
   const install = async (downloadBytes: number) => {
@@ -84,7 +85,11 @@ export function SharingControl({ onOpenSettings }: Props) {
 
   if (!account) return null;
 
-  const pendingDownload = installPhase.kind === "confirm" ? installPhase.downloadBytes : 0;
+  if (installPhase.kind === "confirm") {
+    lastDownloadBytesRef.current = installPhase.downloadBytes;
+  }
+  const pendingDownload =
+    installPhase.kind === "confirm" ? installPhase.downloadBytes : lastDownloadBytesRef.current;
   const effectiveStatus = resolveEffectiveStatus(installPhase, status);
   const detailMessage =
     installPhase.kind === "error" ? installPhase.message : externalError;

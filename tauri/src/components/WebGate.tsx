@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
+import { Effect } from "@animate-ui/react/primitives/effects/effect";
 import { AppLogo } from "@/components/AppLogo";
 import { Button } from "@/components/ui/button";
 import { PlaylistLoader } from "@/components/PlaylistLoader";
@@ -100,11 +101,18 @@ export function WebGate({ children }: { children: ReactNode }) {
   if (gate.kind === "ready") return <>{children}</>;
   if (gate.kind === "signedOut") return <SignInScreen />;
   if (gate.kind === "checking") {
-    return <GateMessage art={<PlaylistLoader />} title="Getting your playlists ready…" />;
+    return (
+      <GateMessage
+        key="checking"
+        art={<PlaylistLoader />}
+        title="Getting your playlists ready…"
+      />
+    );
   }
   if (gate.kind === "unreachable") {
     return (
       <GateMessage
+        key="unreachable"
         title="Couldn't connect"
         body="Check your internet and try again."
         action={<Button onClick={() => void runCheck()}>Try again</Button>}
@@ -113,6 +121,7 @@ export function WebGate({ children }: { children: ReactNode }) {
   }
   return (
     <GateMessage
+      key="notInvited"
       title="You need an invite"
       body={`Ask the owner to invite ${gate.account.email}.`}
       action={
@@ -137,12 +146,16 @@ function GateMessage({
 }) {
   return (
     <main className="grid h-full place-items-center overflow-auto px-4 py-8">
-      <div className="flex max-w-sm flex-col items-center gap-3 text-center">
+      <Effect
+        fade
+        slide={{ direction: "up", offset: 10 }}
+        className="flex max-w-sm flex-col items-center gap-3 text-center"
+      >
         {art}
         <h1 className="text-2xl font-semibold tracking-[-0.03em]">{title}</h1>
         {body && <p className="text-sm text-muted-foreground">{body}</p>}
         {action}
-      </div>
+      </Effect>
     </main>
   );
 }

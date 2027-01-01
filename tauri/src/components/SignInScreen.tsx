@@ -1,8 +1,11 @@
 import { useState, type FormEvent } from "react";
+import { AnimatePresence, motion } from "motion/react";
+import { Effect } from "@animate-ui/react/primitives/effects/effect";
 import { AppLogo } from "@/components/AppLogo";
 import { Button } from "@/components/ui/button";
 import { Input } from "@/components/ui/input";
 import { verifyEmailCode } from "@/lib/auth";
+import { STEP_TRANSITION } from "@/lib/motion";
 import { sendEmailLink, signInWithGoogleRedirect } from "@/lib/webAuth";
 
 function redirectError(): string | null {
@@ -54,7 +57,11 @@ export function SignInScreen() {
 
   return (
     <main className="grid h-full place-items-center overflow-auto px-4 py-8 sm:py-10">
-      <div className="flex w-full max-w-sm flex-col gap-6">
+      <Effect
+        fade
+        slide={{ direction: "up", offset: 12 }}
+        className="flex w-full max-w-sm flex-col gap-6"
+      >
         <header className="flex flex-col items-center gap-3 text-center">
           <AppLogo />
           <div className="flex flex-col gap-1">
@@ -63,60 +70,86 @@ export function SignInScreen() {
           </div>
         </header>
 
-        {sentTo ? (
-          <form onSubmit={verifyCode} className="flex flex-col gap-3">
-            <p className="text-sm">
-              Open the link sent to {sentTo} or enter the 6-digit code.
-            </p>
-            <Input
-              value={code}
-              onChange={(e) => setCode(e.target.value)}
-              inputMode="numeric"
-              autoComplete="one-time-code"
-              maxLength={6}
-              placeholder="123456"
-              aria-label="6-digit code"
-            />
-            <Button type="submit" disabled={busy || code.trim().length !== 6}>
-              Verify code
-            </Button>
-            <Button type="button" variant="ghost" onClick={() => setSentTo(null)}>
-              Use a different email
-            </Button>
-          </form>
-        ) : (
-          <>
-            <Button size="lg" disabled={busy} onClick={continueWithGoogle}>
-              Continue with Google
-            </Button>
-            <div className="flex items-center gap-3 text-xs text-muted-foreground">
-              <span className="h-px flex-1 bg-border" />
-              or
-              <span className="h-px flex-1 bg-border" />
-            </div>
-            <form onSubmit={sendLink} className="flex flex-col gap-3">
+        <AnimatePresence mode="wait" initial={false}>
+          {sentTo ? (
+            <motion.form
+              key="code-step"
+              onSubmit={verifyCode}
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={STEP_TRANSITION}
+              className="flex flex-col gap-3"
+            >
+              <p className="text-sm">
+                Open the link sent to {sentTo} or enter the 6-digit code.
+              </p>
               <Input
-                type="email"
-                required
-                value={email}
-                onChange={(e) => setEmail(e.target.value)}
-                autoComplete="email"
-                placeholder="you@example.com"
-                aria-label="Email"
+                value={code}
+                onChange={(e) => setCode(e.target.value)}
+                inputMode="numeric"
+                autoComplete="one-time-code"
+                maxLength={6}
+                placeholder="123456"
+                aria-label="6-digit code"
               />
-              <Button type="submit" variant="outline" disabled={busy}>
-                Send email
+              <Button type="submit" disabled={busy || code.trim().length !== 6}>
+                Verify code
               </Button>
-            </form>
-          </>
-        )}
+              <Button type="button" variant="ghost" onClick={() => setSentTo(null)}>
+                Use a different email
+              </Button>
+            </motion.form>
+          ) : (
+            <motion.div
+              key="email-step"
+              initial={{ opacity: 0, y: 8 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -8 }}
+              transition={STEP_TRANSITION}
+              className="flex flex-col gap-6"
+            >
+              <Button size="lg" disabled={busy} onClick={continueWithGoogle}>
+                Continue with Google
+              </Button>
+              <div className="flex items-center gap-3 text-xs text-muted-foreground">
+                <span className="h-px flex-1 bg-border" />
+                or
+                <span className="h-px flex-1 bg-border" />
+              </div>
+              <form onSubmit={sendLink} className="flex flex-col gap-3">
+                <Input
+                  type="email"
+                  required
+                  value={email}
+                  onChange={(e) => setEmail(e.target.value)}
+                  autoComplete="email"
+                  placeholder="you@example.com"
+                  aria-label="Email"
+                />
+                <Button type="submit" variant="outline" disabled={busy}>
+                  Send email
+                </Button>
+              </form>
+            </motion.div>
+          )}
+        </AnimatePresence>
 
-        {error && (
-          <p role="alert" className="text-center text-sm text-destructive">
-            {error}
-          </p>
-        )}
-      </div>
+        <AnimatePresence>
+          {error && (
+            <motion.p
+              role="alert"
+              initial={{ opacity: 0, y: -4 }}
+              animate={{ opacity: 1, y: 0 }}
+              exit={{ opacity: 0, y: -4 }}
+              transition={STEP_TRANSITION}
+              className="text-center text-sm text-destructive"
+            >
+              {error}
+            </motion.p>
+          )}
+        </AnimatePresence>
+      </Effect>
     </main>
   );
 }
