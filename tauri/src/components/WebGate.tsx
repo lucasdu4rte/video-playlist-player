@@ -1,6 +1,7 @@
 import { useCallback, useEffect, useRef, useState, type ReactNode } from "react";
 import { AppLogo } from "@/components/AppLogo";
 import { Button } from "@/components/ui/button";
+import { PlaylistLoader } from "@/components/PlaylistLoader";
 import { SignInScreen } from "@/components/SignInScreen";
 import { currentAccount, onAccountChange, signOut, type Account } from "@/lib/auth";
 import { startSync } from "@/lib/sync";
@@ -98,7 +99,9 @@ export function WebGate({ children }: { children: ReactNode }) {
 
   if (gate.kind === "ready") return <>{children}</>;
   if (gate.kind === "signedOut") return <SignInScreen />;
-  if (gate.kind === "checking") return <GateMessage title="Checking your account…" />;
+  if (gate.kind === "checking") {
+    return <GateMessage art={<PlaylistLoader />} title="Getting your playlists ready…" />;
+  }
   if (gate.kind === "unreachable") {
     return (
       <GateMessage
@@ -122,10 +125,12 @@ export function WebGate({ children }: { children: ReactNode }) {
 }
 
 function GateMessage({
+  art = <AppLogo />,
   title,
   body,
   action,
 }: {
+  art?: ReactNode;
   title: string;
   body?: string;
   action?: ReactNode;
@@ -133,7 +138,7 @@ function GateMessage({
   return (
     <main className="grid h-full place-items-center overflow-auto px-4 py-8">
       <div className="flex max-w-sm flex-col items-center gap-3 text-center">
-        <AppLogo />
+        {art}
         <h1 className="text-2xl font-semibold tracking-[-0.03em]">{title}</h1>
         {body && <p className="text-sm text-muted-foreground">{body}</p>}
         {action}
